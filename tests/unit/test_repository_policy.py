@@ -1,0 +1,481 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+BASELINE = "4cd278c2c88019f90495effc0dd635b254dce8a3"
+POLICY_PATH = ROOT / "scripts/check_repository_policy.py"
+
+
+def _load_policy():
+    spec = importlib.util.spec_from_file_location("repository_policy", POLICY_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+policy = _load_policy()
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _init_git_repo(tmp_path: Path, branch: str = "master") -> Path:
+    repo = tmp_path / "git-repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", branch)
+    _git(repo, "config", "user.name", "Repository Policy Test")
+    _git(repo, "config", "user.email", "repository-policy@example.invalid")
+    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
+    _git(repo, "add", "--", "seed.txt")
+    _git(repo, "commit", "-q", "-m", "seed")
+    return repo
+
+
+def _copy_governance(tmp_path: Path) -> Path:
+    copied = tmp_path / "repo"
+    copied.mkdir()
+    paths = (
+        policy.CHINESE_FIRST_PATHS
+        | set(policy.ROLE_SPECS)
+        | {
+            "agents/COMMON.md",
+            ".gitea/issue_template/config.yml",
+        }
+    )
+    for relative in paths:
+        source = ROOT / relative
+        target = copied / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    return copied
+
+
+def _copy_frozen_repository(tmp_path: Path) -> Path:
+    target = tmp_path / "frozen"
+
+    def ignore(_directory: str, names: list[str]) -> set[str]:
+        return {
+            name
+            for name in names
+            if name
+            in {
+                ".git",
+                ".pytest_cache",
+                "__pycache__",
+                ".venv",
+            }
+        }
+
+    shutil.copytree(ROOT, target, symlinks=True, ignore=ignore)
+    return target
+
+
+def test_repository_policy_accepts_current_tree() -> None:
+    assert policy.collect_violations(ROOT) == []
+
+
+def test_tracked_ignored_venv_credential_fails_closed(tmp_path: Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    (repo / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    credential = repo / ".venv/credential.pem"
+    credential.parent.mkdir()
+    credential.write_text("not-a-real-credential\n", encoding="utf-8")
+    _git(repo, "add", "-f", "--", ".venv/credential.pem")
+
+    errors = policy.validate_tracked_paths(repo)
+    assert any(item.startswith("repository.tracked_transient:") for item in errors)
+    assert any(
+        item.startswith("repository.tracked_secret_like_path:") for item in errors
+    )
+
+
+def test_tracked_node_modules_file_fails_closed(tmp_path: Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    candidate = repo / "node_modules/unexpected.js"
+    candidate.parent.mkdir()
+    candidate.write_text("unexpected\n", encoding="utf-8")
+    _git(repo, "add", "-f", "--", "node_modules/unexpected.js")
+
+    errors = policy.validate_tracked_paths(repo)
+    assert any(
+        item.startswith("repository.tracked_transient:")
+        and "node_modules/unexpected.js" in item
+        for item in errors
+    )
+
+
+def test_untracked_ignored_cache_is_not_a_repository_artifact(
+    tmp_path: Path,
+) -> None:
+    repo = _init_git_repo(tmp_path)
+    (repo / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    cache = repo / ".venv/cache.pyc"
+    cache.parent.mkdir()
+    cache.write_bytes(b"local cache")
+    assert _git(repo, "check-ignore", ".venv/cache.pyc").stdout.strip()
+    paths, errors = policy.list_tracked_paths(repo)
+    assert errors == []
+    assert ".venv/cache.pyc" not in paths
+    assert policy.validate_tracked_paths(repo) == []
+
+
+def test_tracked_control_character_is_nul_safely_enumerated_then_rejected(
+    tmp_path: Path,
+) -> None:
+    repo = _init_git_repo(tmp_path)
+    unusual = repo / "safe\nname.txt"
+    unusual.write_text("safe\n", encoding="utf-8")
+    _git(repo, "add", "--", "safe\nname.txt")
+    paths, errors = policy.list_tracked_paths(repo)
+    assert paths == []
+    assert errors == ["repository.tracked_path: 'safe\\nname.txt'"]
+
+
+def test_nul_safe_tracked_query_preserves_safe_unicode_and_spaces(
+    tmp_path: Path,
+) -> None:
+    repo = _init_git_repo(tmp_path)
+    unusual = repo / "安全 文件.txt"
+    unusual.write_text("safe\n", encoding="utf-8")
+    _git(repo, "add", "--", "安全 文件.txt")
+    paths, errors = policy.list_tracked_paths(repo)
+    assert errors == []
+    assert "安全 文件.txt" in paths
+
+
+def test_tracked_path_query_error_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*_args, **_kwargs):
+        raise OSError("git unavailable")
+
+    monkeypatch.setattr(policy.subprocess, "run", fail)
+    errors = policy.validate_tracked_paths(ROOT)
+    assert errors == ["repository.tracked_query: git unavailable"]
+
+
+def test_safe_relative_path_rejects_all_ascii_control_characters() -> None:
+    for codepoint in [*range(0x20), 0x7F]:
+        assert policy._safe_relative_path(f"safe/{chr(codepoint)}name.md") is None
+    assert policy._safe_relative_path("safe/名称 with spaces.md") == (
+        "safe/名称 with spaces.md"
+    )
+
+
+def test_neutral_and_master_branches_pass_model_specific_branch_fails(
+    tmp_path: Path,
+) -> None:
+    repo = _init_git_repo(tmp_path, branch="backend/be-split-001-skeleton")
+    assert policy.validate_current_branch(repo) == []
+    _git(repo, "switch", "-q", "-c", "master")
+    assert policy.validate_current_branch(repo) == []
+
+    marker = "clau" + "de"
+    _git(repo, "switch", "-q", "-c", f"feature/{marker}-task")
+    errors = policy.validate_current_branch(repo)
+    assert len(errors) == 1
+    assert errors[0].startswith("repository.branch_model_specific:")
+
+
+def test_detached_head_is_default_deny_and_explicitly_testable(
+    tmp_path: Path,
+) -> None:
+    repo = _init_git_repo(tmp_path)
+    _git(repo, "switch", "-q", "--detach", "HEAD")
+    errors = policy.validate_current_branch(repo)
+    assert len(errors) == 1
+    assert errors[0].startswith("repository.branch_detached:")
+    assert policy.validate_current_branch(repo, allow_detached=True) == []
+
+
+def test_source_manifest_identity_and_entry_count() -> None:
+    payload = (ROOT / "SOURCE-MANIFEST.json").read_bytes()
+    manifest = json.loads(payload)
+    assert hashlib.sha256(payload).hexdigest() == policy.CANONICAL_MANIFEST_SHA256
+    assert manifest["entry_count"] == 1502
+    assert len(manifest["entries"]) == 1502
+    assert manifest["source_sha"] == policy.CANONICAL_SOURCE_SHA
+    targets, errors = policy.validate_manifest(ROOT)
+    assert errors == []
+    assert len(targets) == 1502
+
+
+def test_imported_tree_matches_baseline_objects_modes_and_symlinks() -> None:
+    manifest = json.loads((ROOT / "SOURCE-MANIFEST.json").read_text(encoding="utf-8"))
+    output = subprocess.check_output(
+        ["git", "ls-tree", "-rz", "--full-tree", BASELINE],
+        cwd=ROOT,
+    )
+    tree: dict[str, tuple[str, str]] = {}
+    for record in output.split(b"\0"):
+        if not record:
+            continue
+        metadata, raw_path = record.split(b"\t", 1)
+        mode, _kind, object_id = metadata.decode("ascii").split()
+        tree[raw_path.decode("utf-8")] = (mode, object_id)
+
+    expected = {
+        item["target_path"]: (item["mode"], item["object_id"])
+        for item in manifest["entries"]
+    }
+    assert set(tree) - {"SOURCE-MANIFEST.json"} == set(expected)
+    assert {path: tree[path] for path in expected} == expected
+    assert [path for path, (mode, _oid) in expected.items() if mode == "120000"] == []
+
+
+def test_manifest_detects_content_and_permission_drift(tmp_path: Path) -> None:
+    copied = _copy_frozen_repository(tmp_path)
+    manifest = json.loads((copied / "SOURCE-MANIFEST.json").read_text(encoding="utf-8"))
+
+    content_path = copied / manifest["entries"][0]["target_path"]
+    content_path.write_bytes(content_path.read_bytes() + b"\n")
+    _targets, errors = policy.validate_manifest(copied)
+    assert any(item.startswith("source.sha256:") for item in errors)
+
+    content_path.write_bytes((ROOT / manifest["entries"][0]["target_path"]).read_bytes())
+    executable = next(item for item in manifest["entries"] if item["mode"] == "100755")
+    executable_path = copied / executable["target_path"]
+    executable_path.chmod(executable_path.stat().st_mode & ~0o111)
+    _targets, errors = policy.validate_manifest(copied)
+    assert any(item.startswith("source.mode:") for item in errors)
+
+
+def test_symlink_identity_uses_link_text_without_following_target(tmp_path: Path) -> None:
+    link = tmp_path / "link"
+    link.symlink_to("../outside")
+    payload = policy._blob_bytes(link, "120000")
+    assert payload == b"../outside"
+    assert policy._actual_mode(link) == "120000"
+    assert policy._git_blob_id(payload) == hashlib.sha1(
+        b"blob 10\0../outside"
+    ).hexdigest()
+
+
+def test_role_matrix_is_unique_and_complete() -> None:
+    assert policy.validate_role_documents(ROOT) == []
+    assert len({item["role_id"] for item in policy.ROLE_SPECS.values()}) == 4
+    assert len({item["worktree"] for item in policy.ROLE_SPECS.values()}) == 4
+
+
+def test_role_permission_header_is_exact(tmp_path: Path) -> None:
+    copied = _copy_governance(tmp_path)
+    developer = copied / "agents/developer-a.md"
+    developer.write_text(
+        developer.read_text(encoding="utf-8").replace(
+            "realdb_write: false",
+            "realdb_write: true",
+        ),
+        encoding="utf-8",
+    )
+    errors = policy.validate_role_documents(copied)
+    assert any(item.startswith("role.realdb_write.expected:") for item in errors)
+
+
+def test_role_duplicate_and_missing_permission_fail_closed(tmp_path: Path) -> None:
+    copied = _copy_governance(tmp_path)
+    developer_a = (copied / "agents/developer-a.md").read_text(encoding="utf-8")
+    developer_b = copied / "agents/developer-b.md"
+    text = developer_b.read_text(encoding="utf-8")
+    text = text.replace(
+        "role_id: backend-developer-b",
+        "role_id: backend-developer-a",
+    ).replace(
+        "worktree: /Users/shen/project/a-stock-backend-developer-b",
+        "worktree: /Users/shen/project/a-stock-backend-developer-a",
+    )
+    developer_b.write_text(text, encoding="utf-8")
+    errors = policy.validate_role_documents(copied)
+    assert any(item.startswith("role.id.duplicate:") for item in errors)
+    assert any(item.startswith("role.worktree.duplicate:") for item in errors)
+
+    developer_b.write_text(
+        developer_a.replace("permissions:", "removed_permissions:"),
+        encoding="utf-8",
+    )
+    errors = policy.validate_role_documents(copied)
+    assert any(item.startswith("role.metadata.required:") for item in errors)
+
+
+def test_agents_rejects_embedded_role_body(tmp_path: Path) -> None:
+    copied = _copy_governance(tmp_path)
+    agents = copied / "AGENTS.md"
+    agents.write_text(
+        agents.read_text(encoding="utf-8") + "\n## 权限边界\n越界正文\n",
+        encoding="utf-8",
+    )
+    errors = policy.validate_agents_router(copied)
+    assert any(item.startswith("agents.role_body:") for item in errors)
+
+
+def test_nested_git_history_is_not_ignored(tmp_path: Path) -> None:
+    candidate = tmp_path / "legacy/.git"
+    candidate.mkdir(parents=True)
+    errors = policy.validate_repository_file_set(tmp_path, set())
+    assert any(
+        item == "repository.unapproved_path: legacy/.git" for item in errors
+    )
+
+
+def test_member_docs_reject_model_marker_and_unapproved_local_path(
+    tmp_path: Path,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    readme = copied / "README.md"
+    marker = "clau" + "de"
+    readme.write_text(
+        readme.read_text(encoding="utf-8")
+        + f"\n{marker}\n/Users/another/private/worktree\n",
+        encoding="utf-8",
+    )
+    errors = policy.validate_member_facing_text(copied)
+    assert any(item.startswith("docs.model_name:") for item in errors)
+    assert any(item.startswith("docs.local_absolute_path:") for item in errors)
+
+
+@pytest.mark.parametrize(
+    ("relative", "expected_code"),
+    [
+        ("web/src/App.tsx", "repository.unapproved_path:"),
+        (".ua/private.json", "repository.unapproved_path:"),
+        ("deploy/release.sh", "repository.unapproved_path:"),
+        ("credentials.pem", "repository.unapproved_path:"),
+        ("agents/extra.md", "repository.unapproved_path:"),
+    ],
+)
+def test_unapproved_or_dangerous_new_paths_fail_closed(
+    tmp_path: Path,
+    relative: str,
+    expected_code: str,
+) -> None:
+    candidate = tmp_path / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.write_text("x", encoding="utf-8")
+    errors = policy.validate_repository_file_set(tmp_path, set())
+    assert any(item.startswith(expected_code) for item in errors)
+
+
+def test_secret_like_name_is_rejected_even_beneath_template_allowlist(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / ".gitea/issue_template/access-token.md"
+    candidate.parent.mkdir(parents=True)
+    candidate.write_text("# 示例", encoding="utf-8")
+    errors = policy.validate_repository_file_set(tmp_path, set())
+    assert any(item.startswith("repository.secret_like_path:") for item in errors)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        ".env",
+        ".env.production",
+        "server.key",
+        "cert.pem",
+        "client.p12",
+        "bundle.pfx",
+        "id_rsa",
+        ".gitea/issue_template/access-token.md",
+    ],
+)
+def test_sensitive_file_matrix_fails_closed(
+    tmp_path: Path,
+    relative: str,
+) -> None:
+    candidate = tmp_path / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.write_text("not-a-real-secret\n", encoding="utf-8")
+    errors = policy.validate_repository_file_set(tmp_path, set())
+    assert any(
+        item.startswith("repository.secret_like_path:") and relative in item
+        for item in errors
+    )
+
+
+def test_exact_root_env_example_exemption_remains_controlled() -> None:
+    tracked, query_errors = policy.list_tracked_paths(ROOT)
+    assert query_errors == []
+    assert ".env.example" in tracked
+    errors = policy.validate_tracked_paths(ROOT)
+    assert not any(".env.example" in item for item in errors)
+
+
+def test_env_example_exemption_does_not_expand_to_other_env_files(
+    tmp_path: Path,
+) -> None:
+    exact = tmp_path / ".env.example"
+    exact.write_text("safe example\n", encoding="utf-8")
+    assert policy.validate_repository_file_set(
+        tmp_path,
+        {".env.example"},
+    ) == []
+
+    production = tmp_path / ".env.production"
+    production.write_text("not-a-real-secret\n", encoding="utf-8")
+    errors = policy.validate_repository_file_set(
+        tmp_path,
+        {".env.example"},
+    )
+    assert any(
+        item == "repository.secret_like_path: .env.production" for item in errors
+    )
+
+
+@pytest.mark.parametrize("control", ["\n", "\t"])
+def test_issue_template_control_character_path_fails_closed(
+    tmp_path: Path,
+    control: str,
+) -> None:
+    relative = f".gitea/issue_template/bad{control}name.md"
+    candidate = tmp_path / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.write_text("# 中文模板\n", encoding="utf-8")
+    errors = policy.validate_repository_file_set(tmp_path, set())
+    assert errors == [f"repository.unsafe_path: {relative!r}"]
+
+
+def test_templates_require_exact_sha_evidence_realdb_and_rollback() -> None:
+    assert policy.validate_templates(ROOT) == []
+
+
+def test_makefile_rejects_production_entrypoints(tmp_path: Path) -> None:
+    makefile = tmp_path / "Makefile"
+    makefile.write_text(
+        (ROOT / "Makefile").read_text(encoding="utf-8")
+        + "\ndeploy-production:\n\tssh host deploy\n",
+        encoding="utf-8",
+    )
+    errors = policy.validate_makefile(tmp_path)
+    assert any(item.startswith("makefile.target.unapproved:") for item in errors)
+    assert any(
+        item.startswith("makefile.production_capability:") for item in errors
+    )
+
+
+def test_cli_reports_pass() -> None:
+    completed = subprocess.run(
+        ["python3", str(POLICY_PATH), "--root", str(ROOT)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "repository_policy=PASS" in completed.stdout
+    assert "source_entries=1502" in completed.stdout
