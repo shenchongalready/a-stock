@@ -11,7 +11,6 @@ from src.services.portfolio import position_sizing_service
 from src.services.factor import factor_service
 from src.services.ops import recommendation_service
 from src.services.market import tradable_universe_service
-from tests._plan_doc import read_plan
 
 
 def test_qc1_fundamental_reads_are_pit_gated_by_ann_date(monkeypatch):
@@ -53,11 +52,20 @@ def test_qc1_pit_evidence_future_report_is_excluded_by_as_of_gate():
     assert gated["roe"] != ungated["roe"]
 
 
-def test_qc1_factor_loading_classification_is_documented():
-    plan = read_plan("QUANT-CORRECTNESS-001-quant-validity.md")
-    assert "QC-1 财报加载点分类" in plan
-    assert "FundamentalStore._list_rows" in plan
-    assert "ann_date <= :as_of_date" in plan
+def test_qc1_all_fundamental_readers_share_the_pit_gate():
+    source = Path("src/repositories/fundamental_store.py").read_text(encoding="utf-8")
+    shared = source[source.index("    def _list_rows(") :]
+
+    for method in (
+        "list_financial_indicators",
+        "list_income_statements",
+        "list_balance_sheets",
+        "list_cashflow_statements",
+    ):
+        block = source[source.index(f"    def {method}(") :]
+        assert "return self._list_rows(" in block[: block.index("\n\n    def ", 1)]
+    assert "ann_date IS NOT NULL" in shared
+    assert "ann_date <= :as_of_date" in shared
 
 
 def test_qc2_validation_mixin_fwd_returns_use_adjusted_close():
@@ -94,10 +102,14 @@ def test_qc2_recommendation_return_uses_same_adjusted_series(monkeypatch):
     assert adjusted_return == 0.2
 
 
-def test_qc2_adjusted_close_evidence_is_documented():
-    plan = read_plan("QUANT-CORRECTNESS-001-quant-validity.md")
-    assert "QC-2 复权口径统一" in plan
-    assert "裸 close 误差" in plan
+def test_qc2_backtest_factor_and_recommendation_share_qfq_price_loading():
+    backtest_source = Path("src/services/stock/backtest_service.py").read_text(encoding="utf-8")
+    factor_source = Path("src/services/factor/factor_parts/context.py").read_text(encoding="utf-8")
+    recommendation_source = Path("src/services/ops/recommendation_service.py").read_text(encoding="utf-8")
+
+    assert 'load_adjusted_quotes(ts_code, limit=limit, mode="qfq")' in backtest_source
+    assert 'load_adjusted_quotes(ts_code, limit=260, mode="qfq")' in factor_source
+    assert 'load_adjusted_quotes(ts_code, limit=800, mode="qfq")' in recommendation_source
 
 
 STYLE_FACTORS = (
@@ -238,12 +250,13 @@ def test_qc3_validation_rows_project_industry_and_market_cap():
     assert "LEFT JOIN stock_metadata m" in validation_source
 
 
-def test_qc3_plan_documents_risk_model_neutralization_supersession():
-    plan = read_plan("NEUTRALIZE-001-risk-model-regression-neutralization.md")
+def test_qc3_runtime_declares_risk_model_neutralization_supersession():
+    source = Path("src/services/factor/factor_parts/validation.py").read_text(encoding="utf-8")
 
-    assert "supersede `QUANT-CORRECTNESS-001`" in plan
-    assert "风险模型暴露回归中性化" in plan
-    assert "FE-HANDOFF-015" in plan
+    assert '"supersedes": "QC-3 industry_x_market_cap_5bin_cell_zscore"' in source
+    assert '"method": "winsorize_1_99_zscore_then_cap_weighted_risk_model_exposure_regression"' in source
+    assert '"market_excess_return": "fwd_return_minus_same_day_market_mean"' in source
+    assert '"missing_exposure_policy": "exclude_from_neutralized_ranking_and_mark_missing; do not keep raw signal or fill defaults"' in source
 
 
 def test_qc4_tradable_status_filters_and_limit_flags():

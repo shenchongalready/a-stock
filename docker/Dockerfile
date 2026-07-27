@@ -64,9 +64,12 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 COPY scripts ./scripts
 COPY data/ashare_mapping.yaml data/rss_track_sources.json data/rss_hint_topic_map.yaml ./data/
-COPY docs/audits/factor-science-001-increment-1a-value-confirmation-20260622100302.json \
-     docs/audits/factor-science-001-increment-1a-dedup-admission-20260622100218.json \
-     /opt/a-stock/reference-audits/
+COPY resources/governance/beneish-ashare-validation-20260623140953.md \
+     resources/governance/factor-direction-monitor-fd2-beta-momentum-20260619.md \
+     resources/governance/factor-science-001-fs-prep-1-calibration-20260621230830.json \
+     resources/governance/factor-science-001-increment-1a-dedup-admission-20260622100218.json \
+     resources/governance/factor-science-001-increment-1a-value-confirmation-20260622100302.json \
+     /app/resources/governance/
 
 RUN --mount=type=cache,id=astock-backend-uv,target=/opt/a-stock-uv-cache \
     --mount=type=bind,from=astock_uv_cache,target=/seed,ro \
@@ -88,9 +91,11 @@ RUN --mount=type=cache,id=astock-backend-uv,target=/opt/a-stock-uv-cache \
     && python scripts/export_backend_resolved_versions.py \
       --profile production \
       --output /opt/a-stock/backend-resolved-versions.json \
+    && find /app/resources/governance -type d -exec chmod 0555 {} + \
+    && find /app/resources/governance -type f -exec chmod 0444 {} + \
     && install -d -o astock -g astock -m 0750 \
-      /app/docs/audits \
       /app/reports \
+      /app/reports/governance \
       /app/data/import_uploads \
       /app/data/exports \
       /app/data/backups \

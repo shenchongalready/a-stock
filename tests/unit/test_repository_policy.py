@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -241,21 +242,66 @@ def test_imported_tree_matches_baseline_objects_modes_and_symlinks() -> None:
     assert [path for path, (mode, _oid) in expected.items() if mode == "120000"] == []
 
 
-def test_manifest_detects_content_and_permission_drift(tmp_path: Path) -> None:
-    copied = _copy_frozen_repository(tmp_path)
-    manifest = json.loads((copied / "SOURCE-MANIFEST.json").read_text(encoding="utf-8"))
+def test_live_source_changes_do_not_redefine_immutable_import_baseline(
+    tmp_path: Path,
+) -> None:
+    copied = tmp_path / "later-version"
+    subprocess.run(
+        ["git", "clone", "-q", "--shared", str(ROOT), str(copied)],
+        check=True,
+    )
+    manifest = json.loads(
+        (copied / "SOURCE-MANIFEST.json").read_text(encoding="utf-8")
+    )
+    source = copied / manifest["entries"][0]["target_path"]
+    source.write_bytes(source.read_bytes() + b"\n")
 
-    content_path = copied / manifest["entries"][0]["target_path"]
-    content_path.write_bytes(content_path.read_bytes() + b"\n")
     _targets, errors = policy.validate_manifest(copied)
-    assert any(item.startswith("source.sha256:") for item in errors)
+    assert errors == []
 
-    content_path.write_bytes((ROOT / manifest["entries"][0]["target_path"]).read_bytes())
-    executable = next(item for item in manifest["entries"] if item["mode"] == "100755")
-    executable_path = copied / executable["target_path"]
-    executable_path.chmod(executable_path.stat().st_mode & ~0o111)
-    _targets, errors = policy.validate_manifest(copied)
-    assert any(item.startswith("source.mode:") for item in errors)
+
+def test_tampered_manifest_is_rejected_before_baseline_use(tmp_path: Path) -> None:
+    payload = (ROOT / "SOURCE-MANIFEST.json").read_bytes()
+    (tmp_path / "SOURCE-MANIFEST.json").write_bytes(payload + b"\n")
+
+    _manifest, errors = policy.load_manifest(tmp_path)
+    assert any(item.startswith("manifest.sha256:") for item in errors)
+
+
+def test_baseline_tree_and_blob_mismatch_fail_closed() -> None:
+    manifest = json.loads((ROOT / "SOURCE-MANIFEST.json").read_text(encoding="utf-8"))
+
+    wrong_tree = deepcopy(manifest)
+    wrong_tree["entries"][0]["mode"] = "100755"
+    wrong_tree["entries"][1]["object_id"] = "0" * 40
+    tree_errors = policy.validate_manifest_entries(ROOT, wrong_tree)
+    assert any(item.startswith("baseline.source_mode:") for item in tree_errors)
+    assert any(
+        item.startswith(("baseline.source_object_id:", "baseline.blob_record:"))
+        for item in tree_errors
+    )
+
+    wrong_blob = deepcopy(manifest)
+    wrong_blob["entries"][0]["size"] += 1
+    wrong_blob["entries"][1]["sha256"] = "0" * 64
+    blob_errors = policy.validate_manifest_entries(ROOT, wrong_blob)
+    assert any(item.startswith("baseline.source_size:") for item in blob_errors)
+    assert any(item.startswith("baseline.source_sha256:") for item in blob_errors)
+
+
+def test_baseline_must_be_ancestor_of_head(tmp_path: Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    baseline = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "switch", "-q", "--orphan", "unrelated")
+    (repo / "seed.txt").unlink(missing_ok=True)
+    (repo / "other.txt").write_text("other\n", encoding="utf-8")
+    _git(repo, "add", "--", "other.txt")
+    _git(repo, "commit", "-q", "-m", "unrelated")
+
+    _tree, errors = policy._baseline_tree(repo, baseline)
+    assert errors == [
+        f"baseline.not_ancestor: {baseline} 不是 HEAD 的祖先"
+    ]
 
 
 def test_symlink_identity_uses_link_text_without_following_target(tmp_path: Path) -> None:
@@ -334,6 +380,76 @@ def test_nested_git_history_is_not_ignored(tmp_path: Path) -> None:
     )
 
 
+def test_imported_regular_file_still_passes_current_tree_safety(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "src/current.py"
+    candidate.parent.mkdir(parents=True)
+    candidate.write_text("VALUE = 1\n", encoding="utf-8")
+
+    assert policy.validate_repository_file_set(
+        tmp_path,
+        {"src/current.py"},
+    ) == []
+
+
+def test_imported_external_symlink_fails_current_tree_safety(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside.py"
+    outside.write_text("VALUE = 1\n", encoding="utf-8")
+    candidate = tmp_path / "src/current.py"
+    candidate.parent.mkdir(parents=True)
+    candidate.symlink_to(outside)
+
+    errors = policy.validate_repository_file_set(
+        tmp_path,
+        {"src/current.py"},
+    )
+    assert "repository.file_type: src/current.py" in errors
+
+
+@pytest.mark.parametrize("kind", ["fifo", "directory"])
+def test_imported_non_regular_file_fails_current_tree_safety(
+    tmp_path: Path,
+    kind: str,
+) -> None:
+    candidate = tmp_path / "src/current.py"
+    candidate.parent.mkdir(parents=True)
+    if kind == "fifo":
+        os.mkfifo(candidate)
+    else:
+        candidate.mkdir()
+
+    errors = policy.validate_repository_file_set(
+        tmp_path,
+        {"src/current.py"},
+    )
+    assert "repository.file_type: src/current.py" in errors
+
+
+@pytest.mark.parametrize(
+    ("relative", "expected_code"),
+    [
+        (".env.production", "repository.secret_like_path:"),
+        ("deploy/release.sh", "repository.dangerous_path:"),
+        ("web/src/App.tsx", "repository.boundary_path:"),
+        ("src/clau" + "de_adapter.py", "repository.model_specific_path:"),
+    ],
+)
+def test_imported_paths_do_not_bypass_current_tree_boundary_checks(
+    tmp_path: Path,
+    relative: str,
+    expected_code: str,
+) -> None:
+    candidate = tmp_path / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.write_text("fixture\n", encoding="utf-8")
+
+    errors = policy.validate_repository_file_set(tmp_path, {relative})
+    assert any(item.startswith(expected_code) for item in errors)
+
+
 def test_member_docs_reject_model_marker_and_unapproved_local_path(
     tmp_path: Path,
 ) -> None:
@@ -358,6 +474,8 @@ def test_member_docs_reject_model_marker_and_unapproved_local_path(
         ("deploy/release.sh", "repository.unapproved_path:"),
         ("credentials.pem", "repository.unapproved_path:"),
         ("agents/extra.md", "repository.unapproved_path:"),
+        ("scripts/acr-push-production.sh", "repository.production_control_path:"),
+        ("scripts/ssh-recovery.sh", "repository.production_control_path:"),
     ],
 )
 def test_unapproved_or_dangerous_new_paths_fail_closed(
@@ -370,6 +488,103 @@ def test_unapproved_or_dangerous_new_paths_fail_closed(
     candidate.write_text("x", encoding="utf-8")
     errors = policy.validate_repository_file_set(tmp_path, set())
     assert any(item.startswith(expected_code) for item in errors)
+
+
+@pytest.mark.parametrize(
+    ("relative", "source", "label"),
+    [
+        (
+            "scripts/release.sh",
+            "#!/bin/sh\ndocker push registry.example/backend && ssh prod deploy\n",
+            "docker_registry_publish",
+        ),
+        (
+            "scripts/run.py",
+            'import subprocess\nsubprocess.run(["docker", "login", "registry"])\n',
+            "docker_registry_publish",
+        ),
+        (
+            "scripts/run.py",
+            'import subprocess\nsubprocess.run(["scp", "app", "prod:/srv"])\n',
+            "remote_production_control",
+        ),
+        (
+            "scripts/run.py",
+            'import os\nos.system("rsync app/ prod:/srv/")\n',
+            "remote_production_control",
+        ),
+        (
+            "scripts/run.py",
+            'import subprocess\nsubprocess.run(["kubectl", "rollout", "restart"])\n',
+            "kubernetes_control",
+        ),
+        (
+            "scripts/run.py",
+            'import os\nos.system("docker compose -f compose.production.yml up")\n',
+            "production_compose_control",
+        ),
+        (
+            "scripts/run.py",
+            "def trusted_release():\n    return True\n",
+            "trusted_release_control",
+        ),
+        (
+            ".gitea/workflows/build.yml",
+            "steps:\n  - run: docker push registry.example/backend\n",
+            "docker_registry_publish",
+        ),
+    ],
+)
+def test_generic_named_production_controls_fail_by_content(
+    tmp_path: Path,
+    relative: str,
+    source: str,
+    label: str,
+) -> None:
+    candidate = tmp_path / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.write_text(source, encoding="utf-8")
+
+    errors = policy.validate_repository_file_set(tmp_path, set())
+    assert (
+        f"repository.production_control_content: {relative}: {label}" in errors
+    )
+
+
+def test_imported_script_does_not_bypass_production_content_gate(
+    tmp_path: Path,
+) -> None:
+    relative = "scripts/release.sh"
+    candidate = tmp_path / relative
+    candidate.parent.mkdir(parents=True)
+    candidate.write_text(
+        "#!/bin/sh\ndocker push registry.example/backend\n",
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_repository_file_set(tmp_path, {relative})
+    assert (
+        "repository.production_control_content: "
+        "scripts/release.sh: docker_registry_publish"
+    ) in errors
+
+
+def test_backend_gate_and_schema_verification_remain_allowed() -> None:
+    gate = ROOT / "ci/ci_backend_gate.sh"
+    schema_root = ROOT / "release/schema-verification"
+    assert gate.is_file() and not gate.is_symlink()
+    assert schema_root.is_dir() and not schema_root.is_symlink()
+    assert policy._production_control_content_errors(
+        gate,
+        "ci/ci_backend_gate.sh",
+    ) == []
+    errors = policy.validate_repository_file_set(
+        ROOT,
+        set(policy.validate_manifest(ROOT)[0]),
+    )
+    assert not any(
+        item.startswith("repository.production_control_") for item in errors
+    )
 
 
 def test_secret_like_name_is_rejected_even_beneath_template_allowlist(

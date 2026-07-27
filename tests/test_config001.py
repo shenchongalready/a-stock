@@ -241,23 +241,6 @@ def test_external_call_audit_query_is_user_scoped_by_default() -> None:
     assert "include_all_users=user.is_admin" in llm_source
 
 
-@pytest.mark.skip(reason="frontend static contract moved out of backend fast suite")
-def test_settings_page_exposes_config_center_without_leaking_secrets() -> None:
-    source = Path("web/src/pages/SettingsPage.tsx").read_text(encoding="utf-8")
-
-    assert 'value: "config", label: "配置中心"' in source
-    assert "function TushareConfigPanel" in source
-    assert "当前账号不是管理员，只能查看 Tushare 可用状态" in source
-    assert "function LLMProfilesPanel" in source
-    assert "官方地址由后端注册表固定，用户不能覆盖" in source
-    assert "留空保留原密钥" in source
-    assert "token_mask" in source
-    assert "api_key_mask" in source
-    assert "type=\"password\"" in source
-    assert "selectedProvider?.base_url" in source
-    assert "disabled={form.provider_kind === \"OFFICIAL\"}" in source
-
-
 def test_user_llm_without_profile_does_not_fallback_to_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config_service, "get_llm_runtime_profile", lambda user_id, profile_id=None: None)
     monkeypatch.setattr(config_service, "record_external_call_audit", lambda **kwargs: {"id": 1})

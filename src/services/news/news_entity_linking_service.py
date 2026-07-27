@@ -1,7 +1,7 @@
 """A-1 新闻-股票实体关联 · 名称通道核心(词典/多模式匹配/重叠消解/歧义分流/roundup/消歧预算)。
 
 spec = A-1 定稿(①-⑨ 裁定·原 PRODUCT-PLAN-2026H2-BACKEND.md §二 A-1,2026-07-08 文档收敛后
-见归档 docs/archive/plans/ARCHIVE-PLANS-BACKEND-2026H2.md 或 git 历史;任务终态在 BACKEND-MASTER §四):
+实现边界由当前服务代码、迁移和公开契约共同约束:
 - 词典 = stock_metadata 的 name + aliases[] 全部条目(④);AC=pyahocorasick、缺则纯 Python 自动回退。
 - ① 最长匹配优先:同一位置区间重叠命中取最长者、吞掉被覆盖短命中。
 - ② 停用词只挡非简称修饰 token(孤立"中国"/"科技"/"ST");真实简称但常用词(太阳能/人民网/东方)

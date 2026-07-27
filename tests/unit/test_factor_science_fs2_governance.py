@@ -28,7 +28,10 @@ def test_fs2_preserves_market_regime_base_weights_and_marks_validated_prior() ->
     for factor_key, metadata in scoring.MARKET_REGIME_BASE_FACTOR_WEIGHT_EVIDENCE.items():
         assert metadata == {
             "evidence_status": "validated_economic_prior",
-            "evidence_source": "docs/audits/factor-science-001-increment-1a-dedup-admission-20260622100218.json",
+            "evidence_source": (
+                "resources/governance/"
+                "factor-science-001-increment-1a-dedup-admission-20260622100218.json"
+            ),
             "fs2_decision": "preserve_economic_prior_weight",
             "diagnostic_note": "liquidity showed a light-gate diagnostic signal only; no production tilt applied",
         }

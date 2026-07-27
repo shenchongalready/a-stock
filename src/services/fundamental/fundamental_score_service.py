@@ -239,7 +239,10 @@ def _risk_signals(*, altman: dict[str, Any], beneish: dict[str, Any]) -> list[di
                 "validation": {
                     "validated_for_a_share": False,
                     "confidence": "low",
-                    "audit_path": "docs/audits/beneish-ashare-validation-20260623140953.md",
+                    "audit_path": (
+                        "resources/governance/"
+                        "beneish-ashare-validation-20260623140953.md"
+                    ),
                     "interpretation": "continuous_cautionary_signal_not_manipulation_label",
                 },
             },

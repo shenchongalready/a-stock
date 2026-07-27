@@ -77,7 +77,7 @@ def test_task_and_report_routes_enforce_current_user_ownership() -> None:
 
     assert "created_by_user_id=user.id" in source
     assert "assert_account_owned(user.id, payload.account_id)" in source
-    assert "list_user_reports(" in source
+    assert "list_user_reports_with_first_detail(" in source
     assert "get_user_report(user.id, report_id)" in source
     assert "Depends(admin_user)" in source
 
@@ -189,7 +189,7 @@ def test_portfolio_analytics_routes_prefer_current_user_account_scope() -> None:
 
 
 @pytest.mark.slow
-def test_remaining_frontend_private_entrypoints_use_account_scope() -> None:
+def test_remaining_backend_private_entrypoints_use_account_scope() -> None:
     news_route_source = Path("src/api/news_event_routes.py").read_text(encoding="utf-8")
     market_route_source = Path("src/api/market_routes.py").read_text(encoding="utf-8")
     quote_route_source = Path("src/api/quote_routes.py").read_text(encoding="utf-8")
@@ -203,11 +203,6 @@ def test_remaining_frontend_private_entrypoints_use_account_scope() -> None:
     signal_event_source = Path("src/services/event/signal_event_service.py").read_text(encoding="utf-8")
     historical_source = Path("src/services/ops/historical_research_service.py").read_text(encoding="utf-8")
     schema_source = Path("src/domain/schemas.py").read_text(encoding="utf-8")
-    research_hook_source = Path("web/src/api/researchHooks.ts").read_text(encoding="utf-8")
-    account_workspace_hook_source = Path("web/src/api/accountWorkspaceHooks.ts").read_text(encoding="utf-8")
-    operations_hook_source = Path("web/src/api/operationsHooks.ts").read_text(encoding="utf-8")
-    app_source = Path("web/src/App.tsx").read_text(encoding="utf-8")
-    account_page_source = Path("web/src/pages/InvestmentAccountsPage.tsx").read_text(encoding="utf-8")
 
     assert "def sync_news_api(payload: NewsSyncRequest, user: CurrentUser = Depends(current_user))" in news_route_source
     assert "payload.account_id" in news_route_source
@@ -283,28 +278,6 @@ def test_remaining_frontend_private_entrypoints_use_account_scope() -> None:
     assert '"portfolio_id": None' in scheduler_source
     assert '"family_id": None' in scheduler_source
     assert "account_workspace_service.list_position_ts_codes(int(user_id), account_id)" in scheduler_source
-
-    assert "useHoldingNews(accountId" in research_hook_source
-    assert "account_id: accountId || undefined" in research_hook_source
-    assert "useHoldingsFundFlow(accountId" in research_hook_source
-    assert "portfolio_id: portfolioId" not in research_hook_source[: research_hook_source.index("export function useRunEventDrivenWorkflow")]
-
-    assert not Path("web/src/api/accountHooks.ts").exists()
-    assert '"/investment-accounts/positions"' in account_workspace_hook_source
-    assert '"/investment-accounts/trades"' in account_workspace_hook_source
-    assert '"/investment-accounts/reviews"' in account_workspace_hook_source
-    assert '"/investment-accounts/recalculate"' in account_workspace_hook_source
-    assert "{ account_id: accountId }" in account_workspace_hook_source
-
-    assert '"/investment-accounts/cash-flows"' in operations_hook_source
-    assert '"/cash-flows"' not in operations_hook_source
-    assert "useAccountCashFlows(accountId)" in account_page_source
-    assert "useCreateAccountCashFlow()" in account_page_source
-    assert "family_id:" not in account_page_source
-    assert "portfolio_id:" not in account_page_source
-    for retired_page in ("PortfolioPage", "TradesPage", "ReviewsPage", "CashFlowsPage"):
-        assert retired_page not in app_source
-
 
 def test_account_trade_import_uses_account_workspace_tables_and_routes() -> None:
     route_source = Path("src/api/account_workspace_routes.py").read_text(encoding="utf-8")

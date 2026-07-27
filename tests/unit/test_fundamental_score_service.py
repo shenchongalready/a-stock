@@ -180,7 +180,10 @@ def test_beneish_risk_signal_is_low_confidence_cautionary_not_manipulation_label
     assert signal["evidence"]["validation"] == {
         "validated_for_a_share": False,
         "confidence": "low",
-        "audit_path": "docs/audits/beneish-ashare-validation-20260623140953.md",
+        "audit_path": (
+            "resources/governance/"
+            "beneish-ashare-validation-20260623140953.md"
+        ),
         "interpretation": "continuous_cautionary_signal_not_manipulation_label",
     }
     assert signal["evidence"]["threshold_references"][0]["interpretation"] == "reference_line_not_manipulation_label"

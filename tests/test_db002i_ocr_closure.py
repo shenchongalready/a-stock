@@ -20,14 +20,6 @@ def test_ocr001_is_not_exposed_as_runtime_entry() -> None:
     routes = _route_paths()
     assert not any("ocr" in path.lower() for path in routes)
 
-    web_sources = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in Path("web/src").rglob("*")
-        if path.suffix in {".ts", ".tsx"}
-    )
-    assert "OCR" not in web_sources
-    assert "截图导入" not in web_sources
-
 
 def test_clickhouse_adapter_is_reserved_and_non_writing() -> None:
     status = clickhouse_adapter_status("")

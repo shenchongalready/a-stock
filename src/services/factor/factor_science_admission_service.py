@@ -21,8 +21,14 @@ MAIN_HORIZON_DAYS = 20
 DEFAULT_FDR_Q = 0.10
 DEFAULT_COVERAGE_THRESHOLD = 0.80
 DEFAULT_TURNOVER_COST = 0.003
-DEFAULT_VALUE_CONFIRMATION_AUDIT = "docs/audits/factor-science-001-increment-1a-value-confirmation-20260622100302.json"
-DEFAULT_ADMISSION_REFERENCE_AUDIT = "docs/audits/factor-science-001-increment-1a-dedup-admission-20260622100218.json"
+DEFAULT_VALUE_CONFIRMATION_AUDIT = (
+    "resources/governance/"
+    "factor-science-001-increment-1a-value-confirmation-20260622100302.json"
+)
+DEFAULT_ADMISSION_REFERENCE_AUDIT = (
+    "resources/governance/"
+    "factor-science-001-increment-1a-dedup-admission-20260622100218.json"
+)
 FRAGILE_FACTOR_IDS = frozenset({"gtja191_143", "alpha101_084"})
 
 

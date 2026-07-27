@@ -15,7 +15,7 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
 PYPROJECT = ROOT / "pyproject.toml"
 LOCK = ROOT / "uv.lock"
-DOCKERFILE = ROOT / "docker/backend/Dockerfile"
+DOCKERFILE = ROOT / "docker/Dockerfile"
 MOOTDX_WHEEL = (
     ROOT
     / "third_party"

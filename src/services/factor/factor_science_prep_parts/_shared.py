@@ -62,7 +62,7 @@ DEFAULT_HORIZONS = (20,)
 FULL_HORIZONS = (5, 10, 20, 60)
 FULL_START = date(2021, 1, 4)
 FULL_END = date(2026, 6, 16)
-AUDIT_DIR = Path("docs/audits")
+AUDIT_DIR = Path("reports/governance")
 FAST_CALIBRATION_COLUMNS = {"open", "high", "low", "close", "volume", "amount", "vwap", "returns"}
 COMPOSITE_FACTOR_IDS = (
     "valuation",

@@ -15,7 +15,7 @@ from src.services.factor.factor_science_prep_service import PrepCalibrationConfi
 from src.services.fundamental.fundamental_incremental_service import fundamental_disclosure_coverage_for_period
 
 
-AUDIT_DIR = Path("docs/audits")
+AUDIT_DIR = Path("reports/governance")
 DEFAULT_ADMISSION_AUDIT = DEFAULT_ADMISSION_REFERENCE_AUDIT
 DEFAULT_TARGET_MONTHS = (5, 9, 11)
 

@@ -120,7 +120,10 @@ MARKET_REGIME_BASE_FACTOR_WEIGHTS: dict[str, float] = {
 # produced no admissible evidence to overturn the composite economic prior.
 # Keep production weights unchanged and label them as validated economic priors,
 # not as automatically data-derived weights.
-FACTOR_SCIENCE_ADMISSION_EVIDENCE_PATH = "docs/audits/factor-science-001-increment-1a-dedup-admission-20260622100218.json"
+FACTOR_SCIENCE_ADMISSION_EVIDENCE_PATH = (
+    "resources/governance/"
+    "factor-science-001-increment-1a-dedup-admission-20260622100218.json"
+)
 MARKET_REGIME_BASE_FACTOR_WEIGHT_EVIDENCE_STATUS = "validated_economic_prior"
 MARKET_REGIME_BASE_FACTOR_WEIGHT_EVIDENCE: dict[str, dict[str, Any]] = {
     key: {
@@ -145,7 +148,10 @@ FACTOR_SCIENCE_RESEARCH_ALPHA_WATCHLIST: tuple[dict[str, Any], ...] = ()
 FACTOR_SCIENCE_PREDICTIVE_EVIDENCE_GENERATED_AT = "2026-06-22T10:02:19"
 FACTOR_SCIENCE_PREDICTIVE_EVIDENCE_SOURCE = {
     "audit_path": FACTOR_SCIENCE_ADMISSION_EVIDENCE_PATH,
-    "source_evidence": "docs/audits/factor-science-001-fs-prep-1-calibration-20260621230830.json",
+    "source_evidence": (
+        "resources/governance/"
+        "factor-science-001-fs-prep-1-calibration-20260621230830.json"
+    ),
     "method": "deduplicated_factor_admission_with_bh_fdr_and_composite_light_gate",
     "generated_at": FACTOR_SCIENCE_PREDICTIVE_EVIDENCE_GENERATED_AT,
 }

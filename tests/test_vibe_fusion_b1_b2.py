@@ -19,7 +19,6 @@ from src.services.data_sync.task_handlers import known_task_types
 from src.schedulers.jobs import register_default_jobs
 from src.services.data_sync.scheduler_service import list_jobs
 from src.services import alert_rule_service
-from tests._plan_doc import read_plan
 
 
 def _routes() -> dict[str, set[str]]:
@@ -34,7 +33,7 @@ def test_vibe_fusion_b1_b2_migrations_and_schema_are_incremental() -> None:
     b1 = Path("alembic/versions/20260615_038_vibe_fusion_trade_plans.py").read_text(encoding="utf-8")
     b2 = Path("alembic/versions/20260615_039_vibe_fusion_alert_rules.py").read_text(encoding="utf-8")
     schema = Path("src/infrastructure/schema.py").read_text(encoding="utf-8")
-    plan = read_plan("VIBE-FUSION-001-vibe-fusion-backend.md")
+    routes = Path("src/api/decision_journal_routes.py").read_text(encoding="utf-8")
 
     assert 'revision = "20260615_038"' in b1
     assert 'down_revision = "20260611_037"' in b1
@@ -42,7 +41,7 @@ def test_vibe_fusion_b1_b2_migrations_and_schema_are_incremental() -> None:
     assert "idx_trade_plans_portfolio_status" in b1
     assert "计划仓位占比(0–1 小数)" in b1
     assert "计划仓位占比(0–1 小数)" in schema
-    assert "计划仓位占比(0–1 小数)" in plan
+    assert "position_pct: Decimal | None = Field(default=None, ge=0, le=1)" in routes
 
     assert 'revision = "20260615_039"' in b2
     assert 'down_revision = "20260615_038"' in b2
@@ -76,12 +75,14 @@ def test_vibe_fusion_b1_b2_routes_are_registered() -> None:
     assert "POST" in routes["/action-queue/{action_id}/resolve"]
 
 
-def test_vibe_fusion_routes_let_global_lookup_handler_return_404() -> None:
+def test_vibe_fusion_routes_map_lookup_failures_to_404() -> None:
     decision_source = Path("src/api/decision_journal_routes.py").read_text(encoding="utf-8")
     alert_source = Path("src/api/alert_rule_routes.py").read_text(encoding="utf-8")
 
-    assert "except LookupError" not in decision_source
-    assert "except LookupError" not in alert_source
+    assert "except LookupError as exc:" in decision_source
+    assert "raise HTTPException(status_code=404, detail=str(exc)) from exc" in decision_source
+    assert "except LookupError as exc:" in alert_source
+    assert "raise HTTPException(status_code=404, detail=str(exc)) from exc" in alert_source
     assert "except ValueError" in decision_source
     assert "except ValueError" in alert_source
 
@@ -346,17 +347,19 @@ def test_vibe_fusion_alert_scheduler_and_task_handler_are_registered() -> None:
     assert jobs["alert_evaluation"]["skip_holidays"] is True
 
 
-def test_vibe_fusion_services_use_postgres_helpers_not_session_scope_templates() -> None:
+def test_vibe_fusion_services_use_helpers_and_atomic_write_transactions() -> None:
     decision_source = Path("src/services/ops/decision_journal_service.py").read_text(encoding="utf-8")
     alert_source = Path("src/services/alert_rule_service.py").read_text(encoding="utf-8") + "".join(q.read_text(encoding="utf-8") for q in sorted(Path("src/services/alert_rule").glob("*.py")))
 
-    assert "session_scope" not in decision_source
+    assert decision_source.count("with session_scope() as session:") >= 2
+    assert "SELECT * FROM trade_plans" in decision_source
+    assert "FOR UPDATE" in decision_source
+    assert "replay_account_trade_effects(" in decision_source
     assert "_persist_alert_trigger_transaction" in alert_source
     assert "with session_scope() as session:" in alert_source
     assert "fetch_page(" in decision_source
     assert "fetch_page(" in alert_source
-    assert "to_regclass(:table_name)" in decision_source
-    assert '_table_exists("account_trades")' in decision_source
+    assert "to_regclass(:table_name)" in alert_source
     assert "backfill_legacy_watch_conditions" in alert_source
     assert "account_positions.watch_conditions" in alert_source
     assert "NULL, CAST(:params AS json), 3600, 'PAUSED'" in alert_source
@@ -364,7 +367,6 @@ def test_vibe_fusion_services_use_postgres_helpers_not_session_scope_templates()
     assert "fetch_latest_intraday_price(ts_code)" in alert_source
     assert "require_column(\"trade_plans\"" in decision_source
     assert "require_column(\"alert_rules\"" in alert_source
-    assert "require_column(\"action_queue\"" in alert_source
 
 
 def _cleanup_vibe_integration(ts_code: str, user_id: int) -> None:

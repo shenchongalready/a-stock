@@ -42,7 +42,13 @@ def _factor_science_periodic_research_task(task_id: int, payload: dict[str, Any]
         period_end=_parse_date(payload.get("period_end")),
         target_months=tuple(int(month) for month in target_months_raw),
         coverage_threshold=float(payload.get("coverage_threshold") or 0.95),
-        admission_audit_path=str(payload.get("admission_audit_path") or "docs/audits/factor-science-001-increment-1a-dedup-admission-20260622100218.json"),
+        admission_audit_path=str(
+            payload.get("admission_audit_path")
+            or (
+                "resources/governance/"
+                "factor-science-001-increment-1a-dedup-admission-20260622100218.json"
+            )
+        ),
         run_evaluation=bool(payload.get("run_evaluation", True)),
         factor_count=int(payload.get("factor_count") or 461),
         workers=int(payload.get("workers") or 8),

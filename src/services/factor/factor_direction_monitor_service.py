@@ -30,7 +30,10 @@ ECONOMIC_EXPLANATION = {
         "summary": "当前样本内 Momentum pure factor return 为正,主要由 2024 后连续贡献支撑;与 A 股传统动量弱/反转文献存在定义差异。",
         "implementation_review_status": "not_escalated",
     },
-    "audit_report": "docs/audits/factor-direction-monitor-fd2-beta-momentum-20260619.md",
+    "audit_report": (
+        "resources/governance/"
+        "factor-direction-monitor-fd2-beta-momentum-20260619.md"
+    ),
 }
 
 

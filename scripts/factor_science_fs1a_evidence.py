@@ -27,7 +27,7 @@ from src.utils.dates import flexible_date_value
 
 
 RUN_DATE = date.today().strftime("%Y%m%d")
-AUDIT_DIR = Path("docs/audits")
+AUDIT_DIR = Path("reports/governance")
 STYLE_FACTORS = tuple(risk_cfg.RISK_MODEL_CNE5_STYLE_FACTORS)
 MAIN_HORIZON = 20
 HORIZONS = (5, 10, 20, 60)

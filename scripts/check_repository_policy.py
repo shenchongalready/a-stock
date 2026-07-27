@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -20,6 +21,7 @@ CANONICAL_MANIFEST_SHA256 = (
 )
 CANONICAL_SOURCE_SHA = "58aaafca6c33b667b2fd2c4e2e187a33e7b634e6"
 CANONICAL_ENTRY_COUNT = 1502
+IMMUTABLE_IMPORT_BASELINE = "4cd278c2c88019f90495effc0dd635b254dce8a3"
 
 ROLE_SPECS = {
     "agents/architect.md": {
@@ -131,9 +133,130 @@ SECRET_FILE_RE = re.compile(
 SECRET_PATH_EXEMPTIONS = {".env.example"}
 DANGEROUS_NEW_PATH_RE = re.compile(
     r"(^|/)(?:\\.ua|backup|backups|logs?|screenshots?|deploy|deployment)"
-    r"(?:$|[./_-])",
+    r"(?:/|$)",
     re.IGNORECASE,
 )
+PRODUCTION_CONTROL_PATH_RE = re.compile(
+    r"(^|/)(?:"
+    r"(?:acr|cloud|prod(?:uction)?|ssh)[._-]?(?:deploy|push|switch|rollback|recovery)"
+    r"|(?:deploy|push|switch|rollback|recovery)[._-]?(?:acr|cloud|prod(?:uction)?|ssh)"
+    r")(?:$|[./_-])",
+    re.IGNORECASE,
+)
+APPROVED_ROOT_FILES = {
+    ".dockerignore",
+    ".env.example",
+    ".gitattributes",
+    ".gitignore",
+    ".python-version",
+    "AGENTS.md",
+    "LICENSE",
+    "Makefile",
+    "NOTICE",
+    "README.md",
+    "SOURCE-MANIFEST.json",
+    "alembic.ini",
+    "compose.dev.yml",
+    "pyproject.toml",
+    "pytest.ini",
+    "uv.lock",
+}
+APPROVED_DIRECTORY_PREFIXES = (
+    "alembic/",
+    "ci/",
+    "contracts/",
+    "data/",
+    "docker/",
+    "docs/",
+    "release/schema-verification/",
+    "resources/governance/",
+    "scripts/",
+    "src/",
+    "tests/",
+    "third_party/",
+)
+FORBIDDEN_BOUNDARY_PREFIXES = (
+    "docs/archive/",
+    "docs/audits/",
+    "web/",
+    "web-next/",
+)
+PRODUCTION_CONTROL_SCAN_PREFIXES = (
+    "ci/",
+    "scripts/",
+    ".gitea/workflows/",
+)
+PRODUCTION_CONTROL_SCAN_FILES = {"Makefile"}
+PRODUCTION_CONTROL_CONTENT_PATTERNS = (
+    (
+        "docker_registry_publish",
+        re.compile(
+            r"\bdocker\b[^\n]{0,80}\b(?:login|push)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "remote_production_control",
+        re.compile(r"\b(?:ssh|scp|rsync)\b", re.IGNORECASE),
+    ),
+    (
+        "kubernetes_control",
+        re.compile(r"\bkubectl\b", re.IGNORECASE),
+    ),
+    (
+        "production_compose_control",
+        re.compile(
+            r"(?im)^(?=[^\n]*\bdocker\s+compose\b)"
+            r"(?=[^\n]*\bprod(?:uction)?\b)[^\n]+$",
+        ),
+    ),
+    (
+        "trusted_release_control",
+        re.compile(
+            r"\b(?:"
+            r"trusted[\s_-]+(?:release|rollback|deploy)"
+            r"|prod(?:uction)?[\s_-]+(?:release|rollback|deploy)"
+            r"|(?:release|rollback|deploy)[\s_-]+prod(?:uction)?"
+            r")\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "acr_control",
+        re.compile(
+            r"\b(?:az\s+acr|acr\s+(?:login|push)|"
+            r"(?:login|push)\s+[^\n]*\.azurecr\.io)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+RUNTIME_READ_ROOTS = ("src", "scripts", "tests")
+RUNTIME_READ_METHODS = {"open", "read_bytes", "read_text"}
+RUNTIME_READ_CONSTRUCTORS = {"Path", "pathlib.Path", "os.path.join"}
+RUNTIME_READ_FIXTURE_EXEMPTIONS = {
+    (
+        "tests/unit/test_backend_repository_boundaries.py",
+        "_negative_runtime_read_fixtures",
+    ),
+}
+PRODUCTION_COMMAND_CALLS = {
+    "asyncio.create_subprocess_exec",
+    "asyncio.create_subprocess_shell",
+    "call",
+    "check_call",
+    "check_output",
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+    "os.popen",
+    "os.system",
+    "Popen",
+    "run",
+    "subprocess.call",
+    "subprocess.check_call",
+    "subprocess.check_output",
+    "subprocess.Popen",
+    "subprocess.run",
+}
 
 
 def _error(code: str, detail: str) -> str:
@@ -196,8 +319,142 @@ def load_manifest(root: Path) -> tuple[dict[str, Any] | None, list[str]]:
     return manifest, errors
 
 
-def validate_manifest_entries(root: Path, manifest: dict[str, Any]) -> list[str]:
-    """Validate content, mode, symlink identity and Git blob identity."""
+def _git_output(
+    root: Path,
+    args: list[str],
+    *,
+    input_bytes: bytes | None = None,
+) -> tuple[bytes | None, str | None]:
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=False,
+            capture_output=True,
+            input=input_bytes,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, str(exc)
+    if completed.returncode != 0:
+        detail = os.fsdecode(completed.stderr).strip() or "git 查询失败"
+        return None, detail
+    return completed.stdout, None
+
+
+def _baseline_tree(
+    root: Path,
+    baseline_ref: str,
+) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    errors: list[str] = []
+    _verified, error = _git_output(
+        root,
+        ["rev-parse", "--verify", f"{baseline_ref}^{{commit}}"],
+    )
+    if error:
+        return {}, [_error("baseline.missing", error)]
+    try:
+        ancestor = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "merge-base",
+                "--is-ancestor",
+                baseline_ref,
+                "HEAD",
+            ],
+            check=False,
+            capture_output=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {}, [_error("baseline.ancestor_query", str(exc))]
+    if ancestor.returncode == 1:
+        return {}, [
+            _error(
+                "baseline.not_ancestor",
+                f"{baseline_ref} 不是 HEAD 的祖先",
+            )
+        ]
+    if ancestor.returncode != 0:
+        detail = os.fsdecode(ancestor.stderr).strip() or "git merge-base 失败"
+        return {}, [_error("baseline.ancestor_query", detail)]
+
+    output, error = _git_output(
+        root,
+        ["ls-tree", "-r", "-z", "--full-tree", baseline_ref],
+    )
+    if error:
+        return {}, [_error("baseline.tree_query", error)]
+    tree: dict[str, tuple[str, str]] = {}
+    for record in (output or b"").split(b"\0"):
+        if not record:
+            continue
+        try:
+            metadata, raw_path = record.split(b"\t", 1)
+            mode, kind, object_id = metadata.decode("ascii").split()
+            path = os.fsdecode(raw_path)
+        except (ValueError, UnicodeDecodeError) as exc:
+            errors.append(_error("baseline.tree_record", str(exc)))
+            continue
+        safe_path = _safe_relative_path(path)
+        if safe_path is None or kind != "blob" or safe_path in tree:
+            errors.append(_error("baseline.tree_record", repr(path)))
+            continue
+        tree[safe_path] = (mode, object_id)
+    return tree, errors
+
+
+def _baseline_blob_payloads(
+    root: Path,
+    object_ids: set[str],
+) -> tuple[dict[str, bytes], list[str]]:
+    ordered = sorted(object_ids)
+    request = b"".join(object_id.encode("ascii") + b"\n" for object_id in ordered)
+    output, error = _git_output(root, ["cat-file", "--batch"], input_bytes=request)
+    if error:
+        return {}, [_error("baseline.blob_query", error)]
+    payload = output or b""
+    offset = 0
+    blobs: dict[str, bytes] = {}
+    errors: list[str] = []
+    for expected_id in ordered:
+        line_end = payload.find(b"\n", offset)
+        if line_end < 0:
+            errors.append(_error("baseline.blob_record", expected_id))
+            break
+        header = payload[offset:line_end].decode("ascii", errors="replace").split()
+        offset = line_end + 1
+        if len(header) != 3 or header[0] != expected_id or header[1] != "blob":
+            errors.append(
+                _error(
+                    "baseline.blob_record",
+                    f"{expected_id}: {' '.join(header)}",
+                )
+            )
+            break
+        try:
+            size = int(header[2])
+        except ValueError:
+            errors.append(_error("baseline.blob_record", expected_id))
+            break
+        blob = payload[offset : offset + size]
+        terminator = payload[offset + size : offset + size + 1]
+        if len(blob) != size or terminator != b"\n":
+            errors.append(_error("baseline.blob_record", expected_id))
+            break
+        blobs[expected_id] = blob
+        offset += size + 1
+    if offset != len(payload):
+        errors.append(_error("baseline.blob_record", "batch 输出存在尾随字节"))
+    return blobs, errors
+
+
+def validate_manifest_entries(
+    root: Path,
+    manifest: dict[str, Any],
+    *,
+    baseline_ref: str = IMMUTABLE_IMPORT_BASELINE,
+) -> list[str]:
+    """Validate the immutable import commit instead of freezing the live tree."""
 
     errors: list[str] = []
     entries = manifest.get("entries")
@@ -222,6 +479,8 @@ def validate_manifest_entries(root: Path, manifest: dict[str, Any]) -> list[str]
             )
         )
 
+    tree, tree_errors = _baseline_tree(root, baseline_ref)
+    errors.extend(tree_errors)
     seen_targets: set[str] = set()
     seen_sources: set[str] = set()
     required_keys = {
@@ -257,42 +516,64 @@ def validate_manifest_entries(root: Path, manifest: dict[str, Any]) -> list[str]
         seen_targets.add(target)
         seen_sources.add(source)
 
-        path = root / target
-        if not os.path.lexists(path):
-            errors.append(_error("source.missing", target))
-            continue
         expected_mode = entry.get("mode")
         if expected_mode not in {"100644", "100755", "120000"}:
             errors.append(_error("source.mode.expected", f"{target}: {expected_mode!r}"))
             continue
-        actual_mode = _actual_mode(path)
+        actual = tree.get(target)
+        if actual is None:
+            errors.append(_error("baseline.source_missing", target))
+            continue
+        actual_mode, actual_object = actual
         if actual_mode != expected_mode:
             errors.append(
                 _error(
-                    "source.mode",
+                    "baseline.source_mode",
                     f"{target}: 期望 {expected_mode}，实际 {actual_mode}",
                 )
             )
+        if actual_object != entry.get("object_id"):
+            errors.append(_error("baseline.source_object_id", target))
+
+    expected_tree = seen_targets | {"SOURCE-MANIFEST.json"}
+    missing = sorted(expected_tree - tree.keys())
+    unexpected = sorted(tree.keys() - expected_tree)
+    if missing:
+        errors.append(_error("baseline.tree_missing", repr(missing)))
+    if unexpected:
+        errors.append(_error("baseline.tree_unexpected", repr(unexpected)))
+
+    object_ids = {
+        str(entry["object_id"])
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("object_id"), str)
+    }
+    blobs, blob_errors = _baseline_blob_payloads(root, object_ids)
+    errors.extend(blob_errors)
+    for entry in entries:
+        if not isinstance(entry, dict):
             continue
-        try:
-            payload = _blob_bytes(path, expected_mode)
-        except OSError as exc:
-            errors.append(_error("source.read", f"{target}: {exc}"))
+        target = _safe_relative_path(entry.get("target_path"))
+        object_id = entry.get("object_id")
+        if target is None or not isinstance(object_id, str):
+            continue
+        payload = blobs.get(object_id)
+        if payload is None:
+            errors.append(_error("baseline.source_blob_missing", target))
             continue
         actual_size = len(payload)
         actual_sha = hashlib.sha256(payload).hexdigest()
-        actual_object = _git_blob_id(payload)
         if actual_size != entry.get("size"):
             errors.append(
                 _error(
-                    "source.size",
+                    "baseline.source_size",
                     f"{target}: 期望 {entry.get('size')!r}，实际 {actual_size}",
                 )
             )
         if actual_sha != entry.get("sha256"):
-            errors.append(_error("source.sha256", target))
-        if actual_object != entry.get("object_id"):
-            errors.append(_error("source.object_id", target))
+            errors.append(_error("baseline.source_sha256", target))
+        if _git_blob_id(payload) != object_id:
+            errors.append(_error("baseline.source_object_id", target))
     return errors
 
 
@@ -342,6 +623,12 @@ def _is_allowed_governance_path(path: str) -> bool:
         suffix = Path(path).suffix.lower()
         return suffix in {".md", ".yml", ".yaml"}
     return False
+
+
+def _is_approved_backend_path(path: str) -> bool:
+    if path in APPROVED_ROOT_FILES or _is_allowed_governance_path(path):
+        return True
+    return any(path.startswith(prefix) for prefix in APPROVED_DIRECTORY_PREFIXES)
 
 
 def list_tracked_paths(root: Path) -> tuple[list[str], list[str]]:
@@ -445,30 +732,260 @@ def validate_current_branch(root: Path, *, allow_detached: bool = False) -> list
     return []
 
 
+def _production_control_content_errors(
+    candidate: Path,
+    path: str,
+) -> list[str]:
+    if (
+        path not in PRODUCTION_CONTROL_SCAN_FILES
+        and not path.startswith(PRODUCTION_CONTROL_SCAN_PREFIXES)
+    ):
+        return []
+    try:
+        text = candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [_error("repository.production_control_read", f"{path}: {exc}")]
+    fragments = [text]
+    if candidate.suffix.casefold() == ".py":
+        try:
+            tree = ast.parse(text, filename=path)
+        except (SyntaxError, ValueError) as exc:
+            return [_error("repository.production_control_parse", f"{path}: {exc}")]
+        fragments = []
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fragments.append(node.name)
+            elif isinstance(node, ast.Call):
+                name = _qualified_name(node.func)
+                if name in PRODUCTION_COMMAND_CALLS:
+                    segment = ast.get_source_segment(text, node)
+                    fragments.append(segment or name or "")
+    searchable = "\n".join(fragments)
+    errors: list[str] = []
+    for label, pattern in PRODUCTION_CONTROL_CONTENT_PATTERNS:
+        if pattern.search(searchable):
+            errors.append(
+                _error(
+                    "repository.production_control_content",
+                    f"{path}: {label}",
+                )
+            )
+    return errors
+
+
+def _repository_path_safety_errors(
+    root: Path,
+    path: str,
+) -> list[str]:
+    errors: list[str] = []
+    lower_path = path.casefold()
+    if path not in SECRET_PATH_EXEMPTIONS and SECRET_FILE_RE.search(
+        PurePosixPath(path).name
+    ):
+        errors.append(_error("repository.secret_like_path", path))
+    if DANGEROUS_NEW_PATH_RE.search(lower_path):
+        errors.append(_error("repository.dangerous_path", path))
+    if PRODUCTION_CONTROL_PATH_RE.search(lower_path):
+        errors.append(_error("repository.production_control_path", path))
+    if any(marker in lower_path for marker in MODEL_MARKERS):
+        errors.append(_error("repository.model_specific_path", path))
+    if any(lower_path.startswith(prefix) for prefix in FORBIDDEN_BOUNDARY_PREFIXES):
+        errors.append(_error("repository.boundary_path", path))
+
+    candidate = root / path
+    if candidate.is_symlink() or not candidate.is_file():
+        errors.append(_error("repository.file_type", path))
+        return errors
+    errors.extend(_production_control_content_errors(candidate, path))
+    return errors
+
+
 def validate_repository_file_set(root: Path, imported: set[str]) -> list[str]:
     errors: list[str] = []
-    allowed = imported | {"SOURCE-MANIFEST.json"}
+    for path in sorted(imported):
+        safe_path = _safe_relative_path(path)
+        if safe_path is None:
+            errors.append(_error("repository.unsafe_path", repr(path)))
+            continue
+        candidate = root / safe_path
+        if candidate.exists() and candidate.is_dir() and not candidate.is_symlink():
+            errors.append(_error("repository.file_type", safe_path))
+
     for path in _iter_repository_paths(root):
         if _safe_relative_path(path) is None:
             errors.append(_error("repository.unsafe_path", repr(path)))
             continue
-        if path in allowed:
+        errors.extend(_repository_path_safety_errors(root, path))
+        if path in imported:
             continue
-        lower_path = path.lower()
-        if path not in SECRET_PATH_EXEMPTIONS and SECRET_FILE_RE.search(
-            Path(path).name
-        ):
-            errors.append(_error("repository.secret_like_path", path))
-        if DANGEROUS_NEW_PATH_RE.search(lower_path):
-            errors.append(_error("repository.dangerous_path", path))
-        if any(marker in lower_path for marker in MODEL_MARKERS):
-            errors.append(_error("repository.model_specific_path", path))
-        if not _is_allowed_governance_path(path):
+        if not _is_approved_backend_path(path):
             errors.append(_error("repository.unapproved_path", path))
+    return errors
+
+
+def _qualified_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        owner = _qualified_name(node.value)
+        return f"{owner}.{node.attr}" if owner else node.attr
+    return None
+
+
+def _joined_string_value(node: ast.JoinedStr) -> str:
+    fragments: list[str] = []
+    for value in node.values:
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            fragments.append(value.value)
+        else:
+            fragments.append("*")
+    return "".join(fragments)
+
+
+def _path_expression_values(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.JoinedStr):
+        return [_joined_string_value(node)]
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return [""]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left_values = _path_expression_values(node.left)
+        right_values = _path_expression_values(node.right)
+        return [
+            "/".join(
+                part
+                for part in (
+                    left.rstrip("/"),
+                    right.lstrip("/"),
+                )
+                if part
+            )
+            for left in left_values
+            for right in right_values
+        ]
+    if isinstance(node, ast.Call):
+        name = _qualified_name(node.func)
+        if name in {"Path", "pathlib.Path", "os.path.join"}:
+            values = [""]
+            for argument in node.args:
+                fragments = _path_expression_values(argument)
+                if not fragments:
+                    return []
+                values = [
+                    "/".join(
+                        part
+                        for part in (
+                            prefix.rstrip("/"),
+                            fragment.lstrip("/"),
+                        )
+                        if part
+                    )
+                    for prefix in values
+                    for fragment in fragments
+                ]
+            return values
+    return []
+
+
+def _forbidden_runtime_root(value: str) -> str | None:
+    normalized = value.replace("\\", "/")
+    normalized = re.sub(r"/+", "/", normalized).lstrip("./")
+    padded = f"/{normalized.strip('/')}/"
+    for prefix in FORBIDDEN_BOUNDARY_PREFIXES:
+        marker = prefix.strip("/")
+        if f"/{marker}/" in padded:
+            return prefix
+    return None
+
+
+class _RuntimeReadVisitor(ast.NodeVisitor):
+    def __init__(self, relative_path: str) -> None:
+        self.relative_path = relative_path
+        self.function_stack: list[str] = []
+        self.violations: set[str] = set()
+
+    def _is_exempt(self) -> bool:
+        return bool(
+            self.function_stack
+            and (self.relative_path, self.function_stack[-1])
+            in RUNTIME_READ_FIXTURE_EXEMPTIONS
+        )
+
+    def _check(self, node: ast.AST, values: Iterable[str]) -> None:
+        if self._is_exempt():
+            return
+        for value in values:
+            forbidden = _forbidden_runtime_root(value)
+            if forbidden:
+                self.violations.add(
+                    _error(
+                        "repository.runtime_boundary_read",
+                        f"{self.relative_path}:{getattr(node, 'lineno', 0)}: "
+                        f"{forbidden}",
+                    )
+                )
+
+    def _visit_function(
+        self,
+        node: ast.FunctionDef | ast.AsyncFunctionDef,
+    ) -> None:
+        self.function_stack.append(node.name)
+        self.generic_visit(node)
+        self.function_stack.pop()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        name = _qualified_name(node.func)
+        if name in RUNTIME_READ_CONSTRUCTORS and node.args:
+            self._check(node, _path_expression_values(node))
+        elif name in {"open", "io.open"} and node.args:
+            self._check(node, _path_expression_values(node.args[0]))
+        elif (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in RUNTIME_READ_METHODS
+        ):
+            self._check(node, _path_expression_values(node.func.value))
+        self.generic_visit(node)
+
+
+def runtime_read_boundary_violations(
+    source: str,
+    relative_path: str,
+) -> list[str]:
+    try:
+        tree = ast.parse(source, filename=relative_path)
+    except (SyntaxError, ValueError) as exc:
+        return [_error("repository.runtime_boundary_parse", f"{relative_path}: {exc}")]
+    visitor = _RuntimeReadVisitor(relative_path)
+    visitor.visit(tree)
+    return sorted(visitor.violations)
+
+
+def validate_runtime_read_boundaries(root: Path) -> list[str]:
+    errors: list[str] = []
+    for prefix in RUNTIME_READ_ROOTS:
+        base = root / prefix
+        if not base.is_dir() or base.is_symlink():
             continue
-        candidate = root / path
-        if candidate.is_symlink() or not candidate.is_file():
-            errors.append(_error("repository.governance_file_type", path))
+        for candidate in sorted(base.rglob("*.py")):
+            relative = candidate.relative_to(root).as_posix()
+            if candidate.is_symlink() or not candidate.is_file():
+                errors.append(_error("repository.runtime_boundary_file", relative))
+                continue
+            try:
+                source = candidate.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError) as exc:
+                errors.append(
+                    _error("repository.runtime_boundary_read_error", f"{relative}: {exc}")
+                )
+                continue
+            errors.extend(runtime_read_boundary_violations(source, relative))
     return errors
 
 
@@ -710,6 +1227,7 @@ def collect_violations(
         validate_current_branch(root, allow_detached=allow_detached_head)
     )
     errors.extend(validate_repository_file_set(root, imported))
+    errors.extend(validate_runtime_read_boundaries(root))
     errors.extend(validate_agents_router(root))
     errors.extend(validate_role_documents(root))
     errors.extend(validate_member_facing_text(root))
