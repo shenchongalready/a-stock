@@ -1,0 +1,22 @@
+# hint↔mapping topic 校准表(C-3 子任务一·2026-07-08 校准版·确定性非 LLM)
+# key = rss_track_sources.json industries 12 键;value = mapping_topics 真实 topic 列表(可 1:N)。
+# 来源两类(全部可落档追溯·零 LLM 判断):
+#   ① MANUAL_LEGACY 20 ACTIVE:迁移 086 `_SECTOR_HINTS`(架构师人工对照·缺口④)按 topic→hints 忠实反转;
+#   ② C-0c PROPOSED(台账第 3 轮终审逐字可证 3 个):新能源车/低空经济/新能源——现为 PROPOSED,
+#      消费侧按 status='ACTIVE' 快照取交集,激活前不命中(不泄露)、激活后自动生效。
+#   其余 PROPOSED 15 个名单在真库(Codex dump 未落 docs)→ 待 Codex
+#   `SELECT topic, sector_hints FROM mapping_topics WHERE status='PROPOSED'` 佐证后按同法补,本表不猜。
+#   ③ tech = 架构师 C-3 扩(抽审裁定·非 086 反转):巨头财报/capex 新闻驱动果链/算力链。
+# 空列表 = 诚实空缺(086 seed 未挂任何 topic 到该赛道·security/science),不造映射。
+ai: [AI算力, AI服务器, 光模块, 液冷]
+semi: [半导体设备, 先进封装, HBM, PCB, AI算力, AI服务器, 光模块]
+robot: [机器人, 稀土]
+auto: [新能源车, 固态电池, 锂电材料, 稀土]
+energy: [新能源, 固态电池, 锂电材料, 铜, 铝, 油气]
+bio: [创新药, CXO]
+space: [低空经济, 军工]
+security: []
+tech: [消费电子, AI算力, 光模块]
+consumer: [消费电子]
+macro: [铜, 铝, 稀土, 油气, 航运, 军工]
+science: []

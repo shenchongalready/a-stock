@@ -1,0 +1,43 @@
+{
+  "artifact_file": "mootdx-0.11.7+astock.1-py3-none-any.whl",
+  "artifact_sha256": "6d57d5e86a526e33f85a12cbb9a4e078c56aa3de9c2057981771916968863810",
+  "artifact_size": 115727,
+  "core": {
+    "artifact": {
+      "distribution": "mootdx",
+      "filename": "mootdx-0.11.7+astock.1-py3-none-any.whl",
+      "version": "0.11.7+astock.1"
+    },
+    "build": {
+      "created_at": "2026-07-23T00:00:00Z",
+      "deterministic_timestamp": "1980-01-01T00:00:00Z",
+      "tool": "deploy/supply_chain/build_mootdx_compat.py"
+    },
+    "license": "MIT",
+    "metadata_changes": {
+      "diff_sha256": "ac5ad7f396f8bda399285b973f3f7f5e92d29b0d8d4c789222f9c9cf62b6a403",
+      "removed_requires_dist": [
+        "Requires-Dist: httpx (>=0.25.0,<0.26.0)",
+        "Requires-Dist: tenacity (>=8.1.0,<9.0.0)"
+      ],
+      "version": {
+        "from": "0.11.7",
+        "to": "0.11.7+astock.1"
+      }
+    },
+    "policy": {
+      "allowed_import_surface": "mootdx.quotes raw-TCP provider path",
+      "runtime_files_byte_identical_to_upstream": true,
+      "warning": "This internal compatibility distribution is not an upstream mootdx release and must not be published to PyPI."
+    },
+    "schema": "a-stock.compat-wheel-provenance.v1",
+    "source": {
+      "core_metadata_sha256": "9f2b25aaf1f2021bf2e5a25ceb1a78f55c502c1a54fc7fb23707af333e618b06",
+      "filename": "mootdx-0.11.7-py3-none-any.whl",
+      "runtime_file_count": 37,
+      "runtime_manifest_sha256": "37cdf84357e099b1a6d1b090ff6620a557e095d26e575ebfe184b8af83bff432",
+      "sha256": "eab475f1d08b1c71ea51212c8b1b1038c4739798f7d95ad1a6fb7bb26e348ef2",
+      "url": "https://files.pythonhosted.org/packages/bd/7c/dff7de8e9d29d49a22ffcb03f765cf829be5097019a760319d908009da54/mootdx-0.11.7-py3-none-any.whl"
+    }
+  }
+}

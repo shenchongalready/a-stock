@@ -1,0 +1,586 @@
+"""risk_model_service 拆分 · compute(run/evaluate 编排 + assemble 原语 + 校验 + 共享 helper)。GOD-FILE-SPLIT-001 B2 纯移零逻辑改。"""
+from __future__ import annotations
+
+import multiprocessing
+import time
+from bisect import bisect_left, bisect_right, insort
+from datetime import date, timedelta
+from typing import Any
+
+import numpy as np
+
+from src.infrastructure.postgres import dispose_engine
+from src.quant.factor_evaluation import evaluate_factor_panel
+from src.quant.risk_model.exposures import STYLE_FACTORS, build_style_exposures
+from src.quant.risk_model.panel import assemble_estimation_panel_from_rows
+from src.quant.risk_model.regression import align_lagged_exposure_returns, cross_section_factor_returns
+from src.quant.risk_model.risk import factor_covariance, specific_risk
+from src.quant.risk_model.validation import style_exposure_orthogonality_report
+from src.repositories import pit_data_repository, risk_model_repository
+from src.services.data_sync.data_sync_unit_service import (
+    heartbeat_units,
+    mark_unit_failed,
+    mark_unit_ok,
+    prepare_sync_units,
+    unit_status_counts,
+)
+from src.services.factor.risk_model_vra_service import apply_vra_to_factor_covariance_result
+
+
+RISK_MODEL_DAILY_GROUP = "risk-model:daily"
+RISK_MODEL_FACTOR_RETURN_HISTORY_DAYS = 420
+RISK_MODEL_SPECIFIC_RETURN_HISTORY_DAYS = 140
+
+
+def assemble_estimation_panel(
+    as_of: date | str,
+    *,
+    benchmark_index_codes: tuple[str, ...] = risk_model_repository.DEFAULT_BENCHMARK_INDEXES,
+    industry_level: int = 1,
+    include_histories: bool = False,
+) -> dict[str, Any]:
+    as_of_date = pit_data_repository.date_value(as_of)
+    if as_of_date is None:
+        raise ValueError(f"invalid as_of date: {as_of}")
+    rows = (
+        risk_model_repository.load_estimation_panel_rows_with_batch_histories(as_of_date)
+        if include_histories
+        else risk_model_repository.load_estimation_panel_rows(as_of_date, include_histories=False)
+    )
+    ts_codes = [str(row.get("ts_code") or "").upper() for row in rows if row.get("ts_code")]
+    industries = risk_model_repository.industries_as_of(ts_codes, as_of_date, level=industry_level)
+    benchmarks = risk_model_repository.benchmark_memberships_as_of(as_of_date, index_codes=benchmark_index_codes)
+    return assemble_estimation_panel_from_rows(
+        rows,
+        as_of=as_of_date,
+        industries=industries,
+        benchmark_memberships=benchmarks,
+    )
+
+
+
+def assemble_style_exposures(as_of: date | str) -> dict[str, Any]:
+    return build_style_exposures(assemble_estimation_panel(as_of, include_histories=True))
+
+
+
+def estimate_cross_section_factor_returns(
+    return_as_of: date | str,
+    *,
+    exposure_as_of: date | str | None = None,
+) -> dict[str, Any]:
+    return_date = pit_data_repository.date_value(return_as_of)
+    if return_date is None:
+        raise ValueError(f"invalid return_as_of date: {return_as_of}")
+    exposure_date = pit_data_repository.date_value(exposure_as_of) if exposure_as_of is not None else risk_model_repository.previous_trade_date(return_date)
+    if exposure_date is None:
+        raise ValueError(f"missing previous trade date for {return_date.isoformat()}")
+    if exposure_date >= return_date:
+        raise ValueError("exposure_as_of must be strictly earlier than return_as_of")
+
+    exposure_panel = _persisted_exposure_panel(exposure_date) or assemble_style_exposures(exposure_date)
+    return_panel = risk_model_repository.load_fast_return_panel(return_date)
+    rows = align_lagged_exposure_returns([exposure_panel], [return_panel])
+    result = cross_section_factor_returns(rows)
+    result["as_of"] = return_date.isoformat()
+    result["exposure_as_of"] = exposure_date.isoformat()
+    result["return_as_of"] = return_date.isoformat()
+    return result
+
+
+
+def run_risk_model_daily_backfill(
+    *,
+    start_date: date,
+    end_date: date,
+    max_units: int = 1,
+    task_run_id: int | None = None,
+    progress_callback: Any | None = None,
+    cancel_check: Any | None = None,
+) -> dict[str, Any]:
+    prepared = prepare_risk_model_daily_units(start_date=start_date, end_date=end_date, task_run_id=task_run_id)
+    claimed = _claim_risk_model_daily_units(limit=max(1, int(max_units)), task_run_id=task_run_id)
+    results: list[dict[str, Any]] = []
+    total = len(claimed)
+    for idx, unit in enumerate(claimed, start=1):
+        if cancel_check and cancel_check():
+            break
+        if progress_callback:
+            progress_callback(idx - 1, total, f"risk model daily {unit.get('window_start')}")
+        results.append(_process_daily_unit(unit))
+    if progress_callback:
+        progress_callback(len(results), total, "risk model daily backfill completed")
+    return {
+        "prepared": prepared,
+        "claimed": len(claimed),
+        "processed": len(results),
+        "ok": sum(1 for item in results if item.get("ok")),
+        "failed": sum(1 for item in results if not item.get("ok")),
+        "unit_counts": unit_status_counts(RISK_MODEL_DAILY_GROUP),
+        "results": results,
+    }
+
+
+
+def run_risk_model_bulk_backfill(
+    *,
+    start_date: date,
+    end_date: date,
+    workers: int = 1,
+    max_units: int | None = None,
+    force_exposures: bool = False,
+    force_exposure_start: date | None = None,
+    force_exposure_end: date | None = None,
+    task_run_id: int | None = None,
+    progress_callback: Any | None = None,
+    cancel_check: Any | None = None,
+) -> dict[str, Any]:
+    prepared = prepare_risk_model_daily_units(start_date=start_date, end_date=end_date, task_run_id=task_run_id)
+    claim_limit = max(1, int(max_units)) if max_units is not None else 100000
+    claimed = _claim_risk_model_daily_units(limit=claim_limit, task_run_id=task_run_id)
+    if not claimed:
+        return {
+            "prepared": prepared,
+            "claimed": 0,
+            "processed": 0,
+            "ok": 0,
+            "failed": 0,
+            "unit_counts": unit_status_counts(RISK_MODEL_DAILY_GROUP),
+            "results": [],
+        }
+    units_by_date: dict[date, dict[str, Any]] = {}
+    for unit in claimed:
+        trade_date = pit_data_repository.date_value(unit.get("window_start"))
+        if trade_date is not None:
+            units_by_date[trade_date] = unit
+    if not units_by_date:
+        return {
+            "prepared": prepared,
+            "claimed": len(claimed),
+            "processed": 0,
+            "ok": 0,
+            "failed": len(claimed),
+            "unit_counts": unit_status_counts(RISK_MODEL_DAILY_GROUP),
+            "results": [],
+        }
+    ordered_dates = sorted(units_by_date)
+    claimed_unit_ids = [int(units_by_date[trade_date]["id"]) for trade_date in ordered_dates]
+    stage_seconds: dict[str, float] = {
+        "context_load": 0.0,
+        "exposures": 0.0,
+        "factor_returns": 0.0,
+        "specific_risk": 0.0,
+        "checkpoint": 0.0,
+    }
+    if progress_callback:
+        progress_callback(0, len(ordered_dates), "risk model bulk context load")
+    context_started = time.perf_counter()
+    store = preload_bulk_estimation_panel_store(start_date=ordered_dates[0], end_date=ordered_dates[-1])
+    stage_seconds["context_load"] = time.perf_counter() - context_started
+    heartbeat_units(claimed_unit_ids)
+
+    def progress_with_heartbeat(done: int, total: int, message: str) -> None:
+        heartbeat_units(claimed_unit_ids)
+        if progress_callback:
+            progress_callback(done, total, message)
+
+    exposure_started = time.perf_counter()
+    exposure_results = _bulk_persist_style_exposures(
+        store,
+        ordered_dates,
+        workers=max(1, int(workers)),
+        force=force_exposures,
+        force_start=force_exposure_start,
+        force_end=force_exposure_end,
+        progress_callback=progress_with_heartbeat,
+        cancel_check=cancel_check,
+    )
+    stage_seconds["exposures"] = time.perf_counter() - exposure_started
+    heartbeat_units(claimed_unit_ids)
+    context_started = time.perf_counter()
+    batch_context = _BulkRiskBatchContext.load(ordered_dates[0], ordered_dates[-1])
+    stage_seconds["context_load"] += time.perf_counter() - context_started
+    heartbeat_units(claimed_unit_ids)
+    results: list[dict[str, Any]] = []
+    total = len(ordered_dates)
+    for index, trade_date in enumerate(ordered_dates, start=1):
+        unit = units_by_date[trade_date]
+        unit_id = int(unit["id"])
+        if cancel_check and cancel_check():
+            mark_unit_failed(
+                unit_id,
+                error_code="CANCELLED",
+                error_summary="risk model bulk backfill cancelled",
+                metadata={"trade_date": trade_date.isoformat()},
+            )
+            results.append({"unit_id": unit_id, "trade_date": trade_date.isoformat(), "ok": False, "cancelled": True})
+            continue
+        if progress_callback:
+            progress_callback(index - 1, total, f"risk model bulk daily {trade_date.isoformat()}")
+        heartbeat_units([unit_id])
+        exposure = exposure_results.get(trade_date)
+        if not exposure or not exposure.get("ok"):
+            error = str((exposure or {}).get("error") or "missing exposure result")
+            mark_unit_failed(unit_id, error_code="EXPOSURE_FAILED", error_summary=error[:1000], metadata={"trade_date": trade_date.isoformat()})
+            results.append({"unit_id": unit_id, "trade_date": trade_date.isoformat(), "ok": False, "error": error[:300]})
+            continue
+        try:
+            factor_started = time.perf_counter()
+            returns = batch_context.persist_factor_returns(trade_date)
+            factor_seconds = time.perf_counter() - factor_started
+            stage_seconds["factor_returns"] += factor_seconds
+            current_specific_returns = returns.get("specific_returns") or []
+            history_specific_returns = batch_context.specific_returns_result(trade_date)
+            risk_started = time.perf_counter()
+            risk = _persist_risk_forecast_from_history(
+                trade_date,
+                factor_history=batch_context.factor_history(trade_date),
+                specific_history=batch_context.specific_history(trade_date),
+                current_specific_returns=current_specific_returns,
+            )
+            risk_seconds = time.perf_counter() - risk_started
+            stage_seconds["specific_risk"] += risk_seconds
+            batch_context.update_specific_rows(trade_date, history_specific_returns)
+            rows_written = int(exposure.get("rows_written") or 0) + int(returns.get("rows_written") or 0)
+            rows_written += int(returns.get("specific_returns_written") or 0)
+            rows_written += int(risk.get("covariance_written") or 0) + int(risk.get("specific_written") or 0)
+            metadata = {
+                "trade_date": trade_date.isoformat(),
+                "exposures": exposure,
+                "factor_returns": returns,
+                "risk": risk,
+                "bulk": True,
+                "stage_seconds": {
+                    "factor_returns": round(factor_seconds, 6),
+                    "specific_risk": round(risk_seconds, 6),
+                },
+            }
+            checkpoint_started = time.perf_counter()
+            mark_unit_ok(unit_id, rows_fetched=int(exposure.get("rows") or 0), rows_written=rows_written, metadata=metadata)
+            stage_seconds["checkpoint"] += time.perf_counter() - checkpoint_started
+            results.append({"unit_id": unit_id, "trade_date": trade_date.isoformat(), "ok": True, "rows_written": rows_written})
+        except Exception as exc:  # noqa: BLE001 - checkpoint unit records failure and continues
+            mark_unit_failed(
+                unit_id,
+                error_code=exc.__class__.__name__[:80],
+                error_summary=str(exc)[:1000],
+                metadata={"trade_date": trade_date.isoformat(), "bulk": True},
+            )
+            results.append({"unit_id": unit_id, "trade_date": trade_date.isoformat(), "ok": False, "error": str(exc)[:300]})
+    if progress_callback:
+        progress_callback(len(results), total, "risk model bulk backfill completed")
+    return {
+        "prepared": prepared,
+        "claimed": len(claimed),
+        "processed": len(results),
+        "ok": sum(1 for item in results if item.get("ok")),
+        "failed": sum(1 for item in results if not item.get("ok")),
+        "unit_counts": unit_status_counts(RISK_MODEL_DAILY_GROUP),
+        "stage_seconds": {key: round(value, 6) for key, value in stage_seconds.items()},
+        "results": results,
+    }
+
+
+
+def evaluate_risk_model_validation_window(*, start_date: date, end_date: date) -> dict[str, Any]:
+    exposure_rows_by_date: dict[date, list[dict[str, Any]]] = {}
+    for row in risk_model_repository.factor_exposures_between(start_date=start_date, end_date=end_date, factors=STYLE_FACTORS):
+        trade_date = pit_data_repository.date_value(row.get("trade_date"))
+        if trade_date is not None:
+            exposure_rows_by_date.setdefault(trade_date, []).append(row)
+    # perf F5 修②:日期从已加载 exposure 行派生——消掉 factor_exposure_dates 对 factor_exposures
+    # 全窗重复扫(1253 万行)。口径注:旧查询不滤 factor;实际写入 style 全组同日同落·两日期集相等
+    # (若未来出现「仅非 style 因子」日,旧口径会把零样本日卷进 zip 相邻配对——派生版跳过更合理)
+    exposure_dates = sorted(exposure_rows_by_date)
+    context_by_date_code: dict[tuple[date, str], dict[str, Any]] = {}
+    for row in risk_model_repository.load_exposure_panel_context_between(start_date=start_date, end_date=end_date):
+        trade_date = pit_data_repository.date_value(row.get("trade_date"))
+        code = str(row.get("ts_code") or "").upper()
+        if trade_date is not None and code:
+            context_by_date_code[(trade_date, code)] = row
+    return_panels = risk_model_repository.load_fast_return_panels_between(start_date=start_date, end_date=end_date)
+    factor_rows: dict[str, list[dict[str, Any]]] = {factor: [] for factor in STYLE_FACTORS}
+    evaluated_pairs: list[dict[str, str]] = []
+    for exposure_date, return_date in zip(exposure_dates, exposure_dates[1:]):
+        exposure_rows = exposure_rows_by_date.get(exposure_date) or []
+        return_panel = return_panels.get(return_date) or {"rows": []}
+        returns = {str(row.get("ts_code") or "").upper(): row.get("excess_ret") for row in return_panel.get("rows", [])}
+        evaluated_pairs.append({"exposure_date": exposure_date.isoformat(), "return_date": return_date.isoformat()})
+        for row in exposure_rows:
+            factor = str(row.get("factor") or "")
+            if factor not in factor_rows:
+                continue
+            code = str(row.get("ts_code") or "").upper()
+            ctx = context_by_date_code.get((exposure_date, code)) or {}
+            fwd_return = returns.get(code)
+            if fwd_return is None:
+                continue
+            factor_rows[factor].append(
+                {
+                    "trade_date": exposure_date.isoformat(),
+                    "ts_code": code,
+                    "factor_value": row.get("value"),
+                    "fwd_return": fwd_return,
+                    "industry": ctx.get("industry_code") or "UNKNOWN",
+                    "total_mv": ctx.get("mcap"),
+                }
+            )
+
+    factor_metrics: dict[str, Any] = {}
+    for factor, rows in factor_rows.items():
+        if not rows:
+            factor_metrics[factor] = {"status": "missing", "samples": 0}
+            continue
+        result = evaluate_factor_panel(
+            rows,
+            factor=f"risk_model:{factor}",
+            higher_is_better=True,
+            quantiles=5,
+            min_samples_per_date=20,
+        )
+        factor_metrics[factor] = {"status": "ok", "samples": result["samples"], "metrics": result["metrics"]}
+
+    factor_return_rows = risk_model_repository.factor_returns_history(end_date, lookback_days=max((end_date - start_date).days + 7, 7))
+    style_return_rows = [row for row in factor_return_rows if str(row.get("factor", "")).startswith("style:")]
+    cumulative_returns = _cumulative_style_returns(style_return_rows)
+    factor_return_correlation_matrix = _style_correlation_matrix(style_return_rows)
+    orthogonality_health = style_exposure_orthogonality_report(exposure_rows_by_date, context_by_date_code)
+    bias_test = _covariance_bias_test(end_date)
+    return {
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "exposure_dates": [item.isoformat() for item in exposure_dates],
+        "evaluated_pairs": evaluated_pairs,
+        "factor_metrics": factor_metrics,
+        "cumulative_returns": cumulative_returns,
+        "style_correlation_matrix": orthogonality_health["cap_weighted"]["matrix"],
+        "style_correlation_metadata": {
+            "primary_metric": "cap_weighted_exposure_correlation",
+            "threshold_abs": orthogonality_health["threshold_abs"],
+            "equal_weighted": "diagnostic-only",
+            "factor_return_correlation": "diagnostic-only",
+        },
+        "style_exposure_correlation_health": orthogonality_health,
+        "diagnostic_equal_weighted_style_correlation_matrix": orthogonality_health["diagnostic_equal_weighted"]["matrix"],
+        "factor_return_correlation_matrix": factor_return_correlation_matrix,
+        "covariance_bias_test": bias_test,
+        "status": "ok" if evaluated_pairs else "insufficient_data",
+    }
+
+
+
+def evaluate_risk_model_validation_segments(
+    *,
+    start_date: date,
+    end_date: date,
+    segment_days: int = 365,
+) -> dict[str, Any]:
+    window = max(int(segment_days), 1)
+    segments: list[dict[str, Any]] = []
+    current = start_date
+    while current <= end_date:
+        segment_end = min(end_date, current + timedelta(days=window - 1))
+        segments.append(evaluate_risk_model_validation_window(start_date=current, end_date=segment_end))
+        current = segment_end + timedelta(days=1)
+    return {
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "segment_days": window,
+        "segments": segments,
+        "method": "segmented RM-6 validation wrapper; each segment uses evaluate_risk_model_validation_window",
+    }
+
+
+
+def prepare_risk_model_daily_units(*, start_date: date, end_date: date, task_run_id: int | None = None) -> dict[str, Any]:
+    dates = risk_model_repository.open_trade_dates(start_date=start_date, end_date=end_date)
+    units = [
+        {
+            "dataset": "risk_model_daily",
+            "provider": "internal",
+            "entity_type": "trade_date",
+            "entity_id": trade_date.isoformat(),
+            "window_start": trade_date,
+            "window_end": trade_date,
+            "idempotency_key": f"risk-model:daily:{trade_date.strftime('%Y%m%d')}",
+            "metadata": {"source": "risk_model_service", "trade_date": trade_date.isoformat()},
+        }
+        for trade_date in dates
+    ]
+    return prepare_sync_units(group_key=RISK_MODEL_DAILY_GROUP, units=units, task_run_id=task_run_id)
+
+
+
+def _claim_risk_model_daily_units(*, limit: int, task_run_id: int | None = None) -> list[dict[str, Any]]:
+    return risk_model_repository.claim_risk_model_daily_units(
+        group_key=RISK_MODEL_DAILY_GROUP,
+        limit=max(int(limit), 1),
+        task_run_id=task_run_id,
+    )
+
+
+
+def _next_trade_date(current: date, end_date: date) -> date | None:
+    dates = risk_model_repository.open_trade_dates(start_date=current, end_date=end_date)
+    for item in dates:
+        if item > current:
+            return item
+    return None
+
+
+
+def _cumulative_style_returns(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    by_factor: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        factor = str(row.get("factor") or "").removeprefix("style:")
+        by_factor.setdefault(factor, []).append(row)
+    result: dict[str, list[dict[str, Any]]] = {}
+    for factor, items in by_factor.items():
+        total = 0.0
+        curve: list[dict[str, Any]] = []
+        for row in sorted(items, key=lambda item: str(item.get("trade_date"))):
+            value = row.get("ret")
+            if value is None:
+                continue
+            total += float(value)
+            curve.append({"trade_date": str(row.get("trade_date")), "cumulative_ret": total})
+        result[factor] = curve
+    return result
+
+
+
+def _style_correlation_matrix(rows: list[dict[str, Any]]) -> dict[str, dict[str, float | None]]:
+    dates = sorted({str(row.get("trade_date")) for row in rows if row.get("trade_date") is not None})
+    factors = sorted({str(row.get("factor") or "").removeprefix("style:") for row in rows if row.get("factor")})
+    values = {(str(row.get("trade_date")), str(row.get("factor") or "").removeprefix("style:")): row.get("ret") for row in rows}
+    complete_dates = [trade_date for trade_date in dates if all(values.get((trade_date, factor)) is not None for factor in factors)]
+    if len(complete_dates) < 2 or len(factors) < 2:
+        return {factor: {other: None for other in factors} for factor in factors}
+    matrix = np.asarray([[float(values[(trade_date, factor)]) for factor in factors] for trade_date in complete_dates], dtype=float)
+    corr = np.corrcoef(matrix, rowvar=False)
+    return {
+        factor: {
+            other: (None if not np.isfinite(corr[i, j]) else float(corr[i, j]))
+            for j, other in enumerate(factors)
+        }
+        for i, factor in enumerate(factors)
+    }
+
+
+
+def _covariance_bias_test(as_of: date) -> dict[str, Any]:
+    specific_rows = risk_model_repository.specific_risk_as_of(as_of, exact=True)
+    var_by_code = {str(row.get("ts_code") or "").upper(): row.get("var") for row in specific_rows if row.get("var") is not None}
+    if len(var_by_code) < 20:
+        return {"status": "insufficient_data", "reason": "specific_risk variance history not yet available", "non_null_specific_var": len(var_by_code)}
+    residuals = _specific_returns_from_persisted(as_of)
+    standardized: list[float] = []
+    for row in residuals:
+        code = str(row.get("ts_code") or "").upper()
+        variance = var_by_code.get(code)
+        if variance is None or float(variance) <= 0:
+            continue
+        standardized.append(float(row["specific_return"]) / float(variance) ** 0.5)
+    if len(standardized) < 20:
+        return {"status": "insufficient_data", "reason": "not enough standardized residuals", "sample_count": len(standardized)}
+    std = float(np.std(np.asarray(standardized, dtype=float), ddof=0))
+    return {"status": "ok", "sample_count": len(standardized), "standardized_residual_std": std, "target_std": 1.0}
+
+
+
+def _is_insufficient_covariance_error(exc: ValueError) -> bool:
+    message = str(exc)
+    return "not enough factor return history" in message or "degenerate factor covariance forecast" in message
+
+
+
+def _process_daily_unit(unit: dict[str, Any]) -> dict[str, Any]:
+    unit_id = int(unit["id"])
+    trade_date = pit_data_repository.date_value(unit.get("window_start"))
+    if trade_date is None:
+        mark_unit_failed(unit_id, error_code="INVALID_DATE", error_summary="missing trade_date")
+        return {"unit_id": unit_id, "ok": False, "error": "missing trade_date"}
+    try:
+        store = preload_bulk_estimation_panel_store(start_date=trade_date, end_date=trade_date)
+        exposure_results = _bulk_persist_style_exposures(store, [trade_date], workers=1)
+        exposures = exposure_results.get(trade_date) or {"ok": False, "error": "missing exposure result"}
+        if not exposures.get("ok"):
+            raise RuntimeError(str(exposures.get("error") or "missing exposure result"))
+        batch_context = _BulkRiskBatchContext.load(trade_date, trade_date)
+        returns = batch_context.persist_factor_returns(trade_date)
+        current_specific_returns = returns.get("specific_returns") or []
+        history_specific_returns = batch_context.specific_returns_result(trade_date)
+        risk = _persist_risk_forecast_from_history(
+            trade_date,
+            factor_history=batch_context.factor_history(trade_date),
+            specific_history=batch_context.specific_history(trade_date),
+            current_specific_returns=current_specific_returns,
+        )
+        batch_context.update_specific_rows(trade_date, history_specific_returns)
+        rows_written = int(exposures.get("rows_written") or 0) + int(returns.get("rows_written") or 0)
+        rows_written += int(returns.get("specific_returns_written") or 0)
+        rows_written += int(risk.get("covariance_written") or 0) + int(risk.get("specific_written") or 0)
+        metadata = {"trade_date": trade_date.isoformat(), "exposures": exposures, "factor_returns": returns, "risk": risk, "bulk_context": True}
+        mark_unit_ok(unit_id, rows_fetched=int(exposures.get("rows") or 0), rows_written=rows_written, metadata=metadata)
+        return {"unit_id": unit_id, "trade_date": trade_date.isoformat(), "ok": True, "rows_written": rows_written}
+    except Exception as exc:  # noqa: BLE001 - checkpoint unit records failure and continues
+        mark_unit_failed(
+            unit_id,
+            error_code=exc.__class__.__name__[:80],
+            error_summary=str(exc)[:1000],
+            metadata={"trade_date": trade_date.isoformat()},
+        )
+        return {"unit_id": unit_id, "trade_date": trade_date.isoformat(), "ok": False, "error": str(exc)[:300]}
+
+
+
+def _float_or_zero(value: Any) -> float:
+    try:
+        return 0.0 if value is None else float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+
+def _date_or_raise(value: date | str, name: str) -> date:
+    parsed = pit_data_repository.date_value(value)
+    if parsed is None:
+        raise ValueError(f"invalid {name}: {value}")
+    return parsed
+
+
+__all__ = [
+    "RISK_MODEL_DAILY_GROUP",
+    "RISK_MODEL_FACTOR_RETURN_HISTORY_DAYS",
+    "RISK_MODEL_SPECIFIC_RETURN_HISTORY_DAYS",
+    "assemble_estimation_panel",
+    "assemble_style_exposures",
+    "estimate_cross_section_factor_returns",
+    "run_risk_model_daily_backfill",
+    "run_risk_model_bulk_backfill",
+    "evaluate_risk_model_validation_window",
+    "evaluate_risk_model_validation_segments",
+    "prepare_risk_model_daily_units",
+    "_claim_risk_model_daily_units",
+    "_next_trade_date",
+    "_cumulative_style_returns",
+    "_style_correlation_matrix",
+    "_covariance_bias_test",
+    "_is_insufficient_covariance_error",
+    "_process_daily_unit",
+    "_float_or_zero",
+    "_date_or_raise",
+]
+
+# ── 底部 sibling 交叉 import(破三向环:各 part defs 全在前、此处才引;详见 facade docstring)──
+from src.services.factor.risk_model_service_parts.persist import (  # noqa: E402
+    _persisted_exposure_panel,
+    _bulk_persist_style_exposures,
+    _persist_risk_forecast_from_history,
+    persist_factor_returns,
+    _specific_returns_from_persisted,
+)
+from src.services.factor.risk_model_service_parts.bulk import (  # noqa: E402
+    _BulkRiskBatchContext,
+    preload_bulk_estimation_panel_store,
+)

@@ -1,0 +1,823 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "creationInfo": {
+    "created": "2026-07-23T00:00:00Z",
+    "creators": [
+      "Organization: A-stock",
+      "Tool: deploy/supply_chain/build_mootdx_compat.py"
+    ]
+  },
+  "dataLicense": "CC0-1.0",
+  "documentNamespace": "https://a-stock.cc/sbom/mootdx/0.11.7+astock.1/37cdf84357e099b1a6d1b090ff6620a557e095d26e575ebfe184b8af83bff432",
+  "files": [
+    {
+      "SPDXID": "SPDXRef-File-001",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "26d98659f7181521b29985ef8f8e8ca925d2d383"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "70cbecc2627726d32e6778670c8d0271aa533ead7ab8d68a3dec76b1722f5f2f"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/__init__.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-002",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "2330a7f6a6f0693ebf8580797cdcebc2f66b27d3"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "0dcf6a043f1e6549208760fbe86280843ac4bf9debf1082d04fbf57e5968193c"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/__main__.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-003",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "c3e4dc90e85edaeba3dd4ae9e1d7e502f5ba7e18"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "c320ec2fcd71c465d5c6b04ce66b18b5fab0e88a36417aaa3b9f2acc1fe5f6b7"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/affair.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-004",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "38a743e88a9213f0ea7573a7546cd08322d57db3"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "d759d8fd19e0bff434fd546d20cae67aff14b86f16c121f1159c3f7b47380cf2"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/cache/__init__.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-005",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "a093adf529d6a588a2a2190b44dca23e1abec990"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "bbabeeb981e7e7c932c053e8198265735d59c0b0507c727b6ab80e6c7371df9d"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/cache/compat.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-006",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "4b84d20e80f79c25965b4907065facaa5f0eba67"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "5d2b74f60f235ae52debe2c54b43516995d4c048ccae70e89efbdb0b49ea24b0"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/cache/file.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-007",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "3ea4bb330e9fb686ffcc59eca94f41760a6d80e8"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "5d265d325158caeb524bdc313a87ccae4078950f22de29f051bdde3c55674cd1"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/cache/timed.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-008",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "0e2d42c705c27cb19df514093c850226a8e7c4c4"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "c0644897e33d74256d0147fc38309199044f4d6e11f1633536720bffba6dae99"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/cache/timer.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-009",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "b1f60929469ffc066dbc94e8533a582a6bfbe2a8"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "7732a562227c3679e0626180801e1593f082157d61a7f48973a55a8b9e6818eb"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/config.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-010",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "712d0ef7484400cb99db8bdbc94e1d3945db60c5"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "bb88dbb78ad82d51f4f8db4c2925bca2bc3434409be762ad0d511527623b308c"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/consts.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-011",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "476d90083b073e11ed5ab35040fcb1a6bf7fc58c"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "70418d01b99d605cff1a8e5afcaff8b896bbac90cfacb96e1eb9872538e72abf"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/contrib/__init__.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-012",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "37e51721d714908ea31c513fd81d89af5a3ca539"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "f46780a639338a53305d9724483c8b2f5e466c2ecdc1e878eee2ce3cdb2ee122"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/contrib/adjust.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-013",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "9d7df2cf8e7a96011a9fc1ecd40b015aa813a234"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "5516c706a03cdcad2979a4e84550b23d632fc41a3b70944fa2a5977f2638542a"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/contrib/compat.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-014",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "7cf36b803044a94e5f9fad272d04e2bab706c620"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "786428ec9484e2d3beef7730d39137b4048e43c67776b6da69c2a2e2c9548c6e"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/exceptions.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-015",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/financial/__init__.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-016",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "f985602032f4aefb5f8bdf9fcdcfcb4850e40683"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "1575bf034bec8aeb8165d0c2107e323d05cef64fe296cfee21284deff6fed5d6"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/financial/base.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-017",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "a35c7586ffbe015d4116bb352cb091015e1a6589"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "27c0edc36d0e16730e4f94ea2db5b8db7435ca04c3864b767761dfce385bad60"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/financial/columns.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-018",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "930660b926632dffc5591c3253e1c1874b21820f"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "b1c82ae471abe5629ed59dc1a477335b8080f3bb0a8f2d691433c0d249bc6e2b"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/financial/financial.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-019",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "c3d29ce5ae1691ee9802e77867da5e0fe83f2b4a"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "3d7bbf56c3f377d418b4ffade467759956420a845b962ca47d620e4afbbbe9a3"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/logger.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-020",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "4e09049f7cad8f2d4e3c14ba4654f2365fe6d38f"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "20488f8af894f8fe68564532dbd2a2964009ebf1eee9ad93f747497c3bf43866"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/parse.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-021",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "bc74473443df5a5a428078f385af5ac608a9f965"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "14d0024555a2d2c7ce5fc30312630d8e460d53238670ff06b29a8ee062d6b7ac"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/quotes.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-022",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "4c3e7d6ed28efee4deea9892494198d2edf5c494"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "cf448e3826eedb3e1d14a075db27f38b77fac642230f43461551940fec06cda5"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/reader.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-023",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "5c11c40e6570c6ab6eee942e36bd44e1afb7aa31"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "3623ca714dc46583b04c72fb6e5c89971e3e5048a3f72f2bfba1688ef8d6d274"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/server.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-024",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "b056d3398e05d1be76456dcf5825811e84f0d641"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "8c08d0d18bdcdf0f8cf6ae4f60256e652acfd486aa32632ef92752047f8c0450"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/tools/DownloadTDXCaiWu.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-025",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "b6e7eac09ceb8333a228ba5d77aaffbb0ee49096"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "7357ffd59fd0fbf0929f4661c66a94c485e42dcc513d7dd84af4de616c20efdb"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/tools/__init__.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-026",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "51e147c1776188cedeb7cb2e03a87ed8818fb95a"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "2911fa8c8ccb4d8a61c7839bcf38e5d9b48d55137f1f892e58fd2e61c540ca15"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/tools/customize.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-027",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "4c97d724477c6df6f36453b05a10445b9247c9d8"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "debbdabac0a0ad34d2cace53e862ee12d1bf58f03ea48c5d3f75a04af5b4ca20"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/tools/reversion.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-028",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "186897153517b9b6dbdc4d206c25807c2fc6d481"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "533aa4ff37023d4f1eba99c2052ad6e141055dcb552138339666ab0adfe4a99d"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/tools/tdx2csv.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-029",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "880d262dede396c4bc60d849e2b6632836d356c7"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9fd806c2f4bd97a54051f9eec7b045bc12ef3d23d72ed34f2ae0e69a1de2a065"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/utils/__init__.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-030",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "a0f90704655012e83cfc0760788af0b0627b5ae1"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "5cbfe2cd24ef6dab176cf11fd1b56108b8fb266aeb22ca8b2798cbcdc03f920f"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/utils/adjust.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-031",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "a6c4b7364a57a61b208daa7d9e9118841b21a341"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "23fec21326e7b3a3612973655f1c867cd5d0826bf8e5d9e690dfdb0fcc63fe31"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/utils/demjson.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-032",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "684bb03c256a8f4ca7d5daf5c9ba5427e6a62a2d"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "82f9077f80d58bd3e38a9d05ecd44beb38c6dbe5eaf80daaa982d9853e91e345"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/utils/factor.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-033",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "d18efdf9c2617cd48c5063065210577d56c434bb"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "747f81200875edb1ee6f79640f87f9e96fd7077b6b9b129beffcba322102a9ae"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/utils/holiday.js",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-034",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "e6b4230d4258d25ac89a7b03703c9eda725837a5"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "f7ee4f8f7072ba45226c56a1d0bd5abe8d5026d5a93b0ca34aadcd948f75303a"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/utils/holiday.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-035",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "3f4793162e6caa9ed3b9f463ac1071ed7e5fa785"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "b22e0886f315c656b6222fe0090354526c88ea9a59d7312f6505f7b879ed8c56"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/utils/pandas_cache.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-036",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "a048da4cf2493ea43a4c529b5cb121e092fac1fc"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "69c40960b7594b3e0a7050bce200c526fd969e74fc430b183b8f26bb44537298"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/utils/timer.py",
+      "licenseConcluded": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-File-037",
+      "checksums": [
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "5e5d6ab7f74b36f9823eb9cbeb7dd6912b985db1"
+        },
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "6725d420e49c54fec507f831d909af1cc7f3c12dd19ed5aac6255c4f66646758"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "mootdx/version.py",
+      "licenseConcluded": "NOASSERTION"
+    }
+  ],
+  "name": "mootdx-0.11.7+astock.1-astock-compat",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-mootdx",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/mootdx@0.11.7",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": true,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "mootdx",
+      "packageVerificationCode": {
+        "packageVerificationCodeValue": "03c43a357431b0bb2446843a5ed3adebf74d879f"
+      },
+      "supplier": "Organization: A-stock",
+      "versionInfo": "0.11.7+astock.1"
+    }
+  ],
+  "relationships": [
+    {
+      "relatedSpdxElement": "SPDXRef-Package-mootdx",
+      "relationshipType": "DESCRIBES",
+      "spdxElementId": "SPDXRef-DOCUMENT"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-001",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-002",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-003",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-004",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-005",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-006",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-007",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-008",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-009",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-010",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-011",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-012",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-013",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-014",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-015",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-016",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-017",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-018",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-019",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-020",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-021",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-022",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-023",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-024",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-025",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-026",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-027",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-028",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-029",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-030",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-031",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-032",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-033",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-034",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-035",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-036",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-037",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-mootdx"
+    }
+  ],
+  "spdxVersion": "SPDX-2.3"
+}
