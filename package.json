@@ -1,0 +1,105 @@
+{
+  "name": "lingxi-research-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "npm@11.16.0",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "22.17.0",
+      "onFail": "error"
+    },
+    "packageManager": {
+      "name": "npm",
+      "version": "11.16.0",
+      "onFail": "error"
+    }
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true,
+    "esbuild@0.25.12": true,
+    "@swc/core@1.15.41": true,
+    "msw@2.14.6": true,
+    "fsevents@2.3.3": true,
+    "fsevents@2.3.2": true
+  },
+  "scripts": {
+    "postinstall": "node scripts/patch-sonner-2.0.7.mjs",
+    "deps:policy": "node scripts/dependencyPolicy.mjs",
+    "deps:policy:test": "node --test scripts/dependencyPolicy.test.mjs",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:analyze": "tsc --noEmit && ANALYZE_BUNDLE=1 vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint:eslint": "eslint .",
+    "lint": "npm run typecheck && npm run lint:eslint",
+    "test": "vitest run",
+    "test:route-audit-budget": "ASTOCK_ROUTE_AUDIT_BUDGET=1 vitest run src/test/apiRouteAudit.test.ts --no-file-parallelism -t route-audit-budget",
+    "test:sensitive-audit-budget": "ASTOCK_SENSITIVE_AUDIT_BUDGET=1 vitest run src/test/sensitiveStateAudit.test.ts --no-file-parallelism -t sensitive-audit-budget",
+    "test:watch": "vitest",
+    "gate": "npm run lint && npm run deps:policy:test && npm run deps:policy && npm run test:route-audit-budget && npm run test:sensitive-audit-budget && npm run test && npm run build && npm run ladle:build",
+    "gate:visual": "npm run gate && npm run visual:ladle",
+    "ladle": "ladle serve",
+    "ladle:build": "ladle build",
+    "ladle:preview": "ladle preview --port 61000",
+    "visual:ladle": "ladle build && playwright test e2e/ladle-visual.spec.ts",
+    "visual:ladle:update": "ladle build && playwright test e2e/ladle-visual.spec.ts --update-snapshots",
+    "visual:ladle:rebase": "rm -rf e2e/ladle-visual.spec.ts-snapshots && ladle build && playwright test e2e/ladle-visual.spec.ts --update-snapshots"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@hookform/resolvers": "^3.9.1",
+    "@radix-ui/react-dialog": "^1.1.15",
+    "@radix-ui/react-tabs": "^1.1.13",
+    "@tailwindcss/container-queries": "^0.1.1",
+    "@tanstack/react-query": "^5.51.0",
+    "@tanstack/react-virtual": "^3.14.2",
+    "clsx": "^2.1.1",
+    "cmdk": "^1.0.4",
+    "date-fns": "^4.4.0",
+    "lightweight-charts": "^5.2.0",
+    "lucide-react": "^0.453.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-hook-form": "^7.53.2",
+    "react-markdown": "^10.1.0",
+    "react-router-dom": "^6.26.2",
+    "rehype-sanitize": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "sonner": "2.0.7",
+    "tailwind-merge": "^2.5.5",
+    "zod": "^4.4.3",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.4",
+    "@ladle/react": "^5.1.1",
+    "@playwright/test": "^1.60.0",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.10",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.20",
+    "eslint": "^9.39.4",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "jsdom": "^25.0.1",
+    "msw": "^2.6.0",
+    "postcss": "^8.4.47",
+    "rollup-plugin-visualizer": "^6.0.11",
+    "tailwindcss": "^3.4.13",
+    "typescript": "^5.6.2",
+    "typescript-eslint": "^8.61.1",
+    "vite": "^5.4.8",
+    "vitest": "^4.1.9"
+  },
+  "msw": {
+    "workerDirectory": [
+      "public"
+    ]
+  }
+}

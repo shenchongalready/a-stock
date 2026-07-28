@@ -1,0 +1,151 @@
+/*
+ * 设计 token 单一真相(token 三层之 1+2 层:raw palette → 语义 token)。
+ * 来源:docs/frontend/FRONTEND_TECHNICAL.md §2(浅色 Apple-clean)。
+ * 第 3 层(Tailwind theme 映射)在 tailwind.config.js,把这里的变量桥成工具类。
+ * 铁律:任何颜色/间距/圆角只在此定义一次;页面/组件禁散落 raw hex、禁随手 px。
+ * 暗色由 [data-theme="dark"] 覆盖同名变量,组件与页面零改动。
+ *
+ * 涨跌色双 token(FE-QA-FIX-BATCH2 F3 裁定 A,铁律):
+ * 小字号文本(<24px 常规 / <18.66px 粗,WCAG large 线以下)一律 --bull-text/--bear-text
+ * (AA 4.5:1);图形填充(K线/条/徽标底/迷你图)与大字号数字(≥24px/≥18.66px 粗,按图形 3:1)留
+ * --bull/--bear 签名色。新码按字号线选 token,勿混用。
+ * 深底(bg-dark 卡)例外:--bull-text/--bear-text 在深底不达标,深底上涨跌一律签名色(<Num sig>)。
+ */
+:root {
+  color-scheme: light;
+
+  /* ---- 表面 / 层级(§2.1) ---- */
+  --bg-page: #f5f5f7; /* body 背景 */
+  --bg-card: #ffffff; /* 标准内容卡 */
+  --bg-sunken: #fafafa; /* 表头 / 内嵌区 */
+  --bg-dark: #0a0e14; /* 高亮深色焦点卡:指数条 / 市场带 / 关键 CTA */
+  --bg-dark-hover: #0e131c;
+  --border-card: rgba(0, 0, 0, 0.07); /* 卡片边框 */
+  --border-hairline: rgba(0, 0, 0, 0.08); /* 行/区极细分隔线 */
+  --bg-frost: rgba(245, 245, 247, 0.78); /* 顶栏 Apple 磨砂(配 backdrop-blur) */
+  --elev-0: none;
+  --elev-1: 0 1px 2px rgba(10, 14, 20, 0.06), 0 4px 12px rgba(10, 14, 20, 0.04);
+  --elev-2: 0 10px 30px rgba(10, 14, 20, 0.14), 0 2px 8px rgba(10, 14, 20, 0.08);
+  --elev-focus: 0 14px 36px rgba(0, 0, 0, 0.14), 0 3px 10px rgba(0, 0, 0, 0.1);
+
+  /* ---- 文字层级(§2.2) ---- */
+  --text-primary: #1d1d1f; /* 主 */
+  --text-secondary: #6e6e73; /* 次 */
+  --text-meta: #6d6d71; /* 弱:标签 / 来源 / 时间(F3:自 #86868b 加深至 AA 4.5:1;层级区分自此靠字号,非明度) */
+  --text-on-dark: #ffffff; /* 深色卡上文字 */
+  --text-on-dark-2: rgba(255, 255, 255, 0.72); /* 深色卡次级文字 */
+  --text-on-dark-3: rgba(255, 255, 255, 0.55); /* 深色卡弱文字 */
+
+  /* ---- 涨跌色(§2.3,红涨绿跌,铁律;双 token 使用规则见文件头) ---- */
+  --bull: #e8403a; /* 涨 / 正 = 红(签名色:填充 + 大字号) */
+  --bear: #0a9d5a; /* 跌 / 负 = 绿(统一一个绿;签名色:填充 + 大字号) */
+  --bull-text: #d51f19; /* 涨 小字号文本(恰过 AA:card 5.2 / page 4.8 / 10% tint 底 4.5;保红色相) */
+  --bear-text: #087d48; /* 跌 小字号文本(恰过 AA:card 5.2 / page 4.8 / 10% tint 底 4.6;保绿色相) */
+
+  /* ---- 状态 / 品牌(§2.4) ---- */
+  --live: #0e7490; /* 实时 */
+  --live-bright: #38d5ff; /* 深色卡上的亮版 */
+  --live-muted: #cffafe; /* 深色卡上的弱版 */
+  --brand: #3551d1; /* 品牌 / 可点 */
+  --brand-hover: #3f5ee0;
+  --info: #3aa0ff;
+  --warn: #c2710c; /* 警示 / 口径声明(非红涨绿跌;琥珀)*/
+  --cyan: #0891b2; /* raw 青(FE-4 D-8 新增,VERIFIED 用;暗主题下方覆盖) */
+  --scrim: rgba(10, 14, 20, 0.45); /* 弹窗 / ⌘K 遮罩 */
+  --surface-error: rgba(232, 64, 58, 0.07); /* 错误态极弱红底 */
+  --surface-bull: rgba(232, 64, 58, 0.1); /* 涨 弱红底(热力图) */
+  --surface-bear: rgba(10, 157, 90, 0.1); /* 跌 弱绿底(热力图) */
+  --surface-warn: rgba(194, 113, 12, 0.1); /* 警示态极弱琥珀底 */
+  --skeleton: #e6ebf2; /* 骨架占位灰(SPECS ① loading) */
+  --chart-grid: rgba(0, 0, 0, 0.05); /* 图表网格 */
+  --chart-axis: rgba(0, 0, 0, 0.08); /* 图表坐标边界 */
+
+  /* ---- 生命周期徽标(FE-4 D-8,semantic 6 态;一处定义三页复用,禁页面 raw hex) ---- */
+  --badge-lifecycle-candidate: var(--text-secondary); /* 候选:中性灰 */
+  --badge-lifecycle-verifying: var(--info); /* 验证中:信息蓝 */
+  --badge-lifecycle-verified: var(--cyan); /* 已验证:青 */
+  --badge-lifecycle-decided: var(--brand); /* 已决策:品牌色 */
+  --badge-lifecycle-holding: var(--warn); /* 持仓:琥珀 */
+  --badge-lifecycle-archived: var(--text-meta); /* 已归档:弱灰 */
+
+  /* ---- 间距阶(§2.5)4/8/12/16/20/24/32/40 ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+
+  /* ---- 圆角(§2.5) ---- */
+  --radius-card: 16px;
+  --radius-btn: 10px;
+  --radius-chip: 6px;
+
+  /* ---- 排版(§2.5) ---- */
+  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* 全量暗主题 semantic 映射；小字至少 4.5:1，边界/图形至少 3:1。 */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-page: #111318;
+  --bg-card: #181b22;
+  --bg-sunken: #20242d;
+  --bg-dark: #0a0e14;
+  --bg-dark-hover: #0e131c;
+  --border-card: #6b7180;
+  --border-hairline: #696f7d;
+  --bg-frost: rgba(17, 19, 24, 0.82);
+  --elev-0: none;
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.18);
+  --elev-2: 0 14px 34px rgba(0, 0, 0, 0.46), 0 3px 10px rgba(0, 0, 0, 0.28);
+  --elev-focus: 0 16px 40px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.12);
+
+  --text-primary: #f4f4f5;
+  --text-secondary: #c6c8cf;
+  --text-meta: #aeb1ba;
+  --text-on-dark: #ffffff;
+  --text-on-dark-2: rgba(255, 255, 255, 0.78);
+  --text-on-dark-3: rgba(255, 255, 255, 0.62);
+
+  --bull: #ff6b63;
+  --bear: #32c985;
+  --bull-text: #ff8a82;
+  --bear-text: #54d69a;
+
+  --live: #67d9f0;
+  --live-bright: #67e8f9;
+  --live-muted: #b8f2fb;
+  --brand: #9aaeff;
+  --brand-hover: #b2c0ff;
+  --info: #70b7ff;
+  --warn: #f3b462;
+  --cyan: #22d3ee;
+  --scrim: rgba(0, 0, 0, 0.72);
+  --surface-error: rgba(255, 107, 99, 0.16);
+  --surface-bull: rgba(255, 107, 99, 0.16);
+  --surface-bear: rgba(50, 201, 133, 0.16);
+  --surface-warn: rgba(243, 180, 98, 0.16);
+  --skeleton: #696f7d;
+  --chart-grid: #696f7d;
+  --chart-axis: #707685;
+
+  --badge-lifecycle-candidate: #a1a1a6;
+  --badge-lifecycle-verifying: #5cb3ff;
+  --badge-lifecycle-verified: var(--cyan);
+  --badge-lifecycle-decided: #7a93ff;
+  --badge-lifecycle-holding: #f0a24a;
+  --badge-lifecycle-archived: #8a8a8f;
+}
+
+/* Tailwind ring-offset 默认白色；暗态统一回落到页面层，避免浅色焦点晕圈。 */
+[data-theme="dark"] *,
+[data-theme="dark"] *::before,
+[data-theme="dark"] *::after {
+  --tw-ring-offset-color: var(--bg-page);
+}

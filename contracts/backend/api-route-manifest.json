@@ -1,0 +1,1229 @@
+{
+  "schema_version": 1,
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/action-queue"
+    },
+    {
+      "method": "POST",
+      "path": "/action-queue/{action_id}/ack"
+    },
+    {
+      "method": "POST",
+      "path": "/action-queue/{action_id}/resolve"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/analytics-store/status"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/analytics/portfolio/attribution/snapshot-refresh"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/audit-logs"
+    },
+    {
+      "method": "PUT",
+      "path": "/admin/config/system/tushare"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/config/system/tushare/test"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/data-sources/health"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/data-sources/health/run"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/data-sync/backfill-plan"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/data-sync/catch-up-plan"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/data-sync/catch-up/async"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/data-sync/coverage-snapshot"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/data-sync/coverage-snapshot/async"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/data-sync/strategy"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/events/study-snapshot"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/events/study-snapshot/async"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/invites"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/invites"
+    },
+    {
+      "method": "DELETE",
+      "path": "/admin/invites/{invite_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/news-object-refs"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/news/governance-audit"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/news/ingest-batches/{batch_id}/replay"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/object-access-audits"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/object-assets"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/object-assets/{asset_id}/content"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/object-storage/status"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/ops/dashboard"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/password-resets"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/positions/repair-names"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/providers/health-snapshot"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/providers/health-snapshot/async"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/themes/auto-candidates"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/themes/{theme_id}/adopt"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/themes/{theme_id}/reject"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/timescale/diff"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/timescale/market-signals/backfill/async"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/timescale/market-signals/quality"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/timescale/parquet-export"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/timescale/reconciliation"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/timescale/replay"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/timescale/replay-plan"
+    },
+    {
+      "method": "GET",
+      "path": "/admin/users"
+    },
+    {
+      "method": "PUT",
+      "path": "/admin/users/{user_id}/status"
+    },
+    {
+      "method": "GET",
+      "path": "/alert-rules"
+    },
+    {
+      "method": "POST",
+      "path": "/alert-rules"
+    },
+    {
+      "method": "DELETE",
+      "path": "/alert-rules/{rule_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/alert-rules/{rule_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/alert-rules/{rule_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/alert-rules/{rule_id}/triggers"
+    },
+    {
+      "method": "POST",
+      "path": "/analytics/announcement-insights/backfill"
+    },
+    {
+      "method": "POST",
+      "path": "/analytics/announcement-insights/backfill/async"
+    },
+    {
+      "method": "POST",
+      "path": "/analytics/announcement-insights/full-upgrade"
+    },
+    {
+      "method": "POST",
+      "path": "/analytics/announcement-insights/full-upgrade/async"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/events/factor-stats"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/market/breadth"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/market/regime"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/attribution"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/backtest"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/overview"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/position-suggestions"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/rebalance"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/risk-exposure"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/risk-snapshot"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/valuation"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/portfolio/valuation-percentile"
+    },
+    {
+      "method": "POST",
+      "path": "/analytics/report-readiness/repair"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/report-readiness/scan"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/research/event-conclusions"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/research/factor-conclusions"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/risk-model/factor-direction-monitor/latest"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/announcement-insights"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/chain-mappings"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/concept-attribution"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/data-quality"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/eps-forecast"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/factor-history-summary"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/factors"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/financial-trends"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/industry-comparison"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/report-input-snapshot"
+    },
+    {
+      "method": "POST",
+      "path": "/analytics/stocks/{ts_code}/report-inputs/repair"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/report-readiness"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/risk-score"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/valuation-percentile"
+    },
+    {
+      "method": "GET",
+      "path": "/analytics/stocks/{ts_code}/valuation-verdict"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/bootstrap-admin"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/login"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/logout"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/logout-all"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/me"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/password-reset/consume"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/register"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/sessions"
+    },
+    {
+      "method": "DELETE",
+      "path": "/auth/sessions/{session_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/status"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/tokens"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/tokens"
+    },
+    {
+      "method": "DELETE",
+      "path": "/auth/tokens/{token_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/backtest/ma-cross"
+    },
+    {
+      "method": "POST",
+      "path": "/backtest/rsi"
+    },
+    {
+      "method": "POST",
+      "path": "/backup/database"
+    },
+    {
+      "method": "POST",
+      "path": "/backup/export-table"
+    },
+    {
+      "method": "GET",
+      "path": "/backup/list"
+    },
+    {
+      "method": "GET",
+      "path": "/capital/stocks/{ts_code}/snapshot"
+    },
+    {
+      "method": "GET",
+      "path": "/cash-flows"
+    },
+    {
+      "method": "POST",
+      "path": "/cash-flows"
+    },
+    {
+      "method": "GET",
+      "path": "/cash-flows/summary"
+    },
+    {
+      "method": "GET",
+      "path": "/config/external-call-audits"
+    },
+    {
+      "method": "GET",
+      "path": "/config/llm/profiles"
+    },
+    {
+      "method": "POST",
+      "path": "/config/llm/profiles"
+    },
+    {
+      "method": "DELETE",
+      "path": "/config/llm/profiles/{profile_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/config/llm/profiles/{profile_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/config/llm/profiles/{profile_id}/default"
+    },
+    {
+      "method": "POST",
+      "path": "/config/llm/profiles/{profile_id}/test"
+    },
+    {
+      "method": "GET",
+      "path": "/config/llm/providers"
+    },
+    {
+      "method": "GET",
+      "path": "/config/system/tushare"
+    },
+    {
+      "method": "GET",
+      "path": "/decision-journal"
+    },
+    {
+      "method": "POST",
+      "path": "/events/backfill-extraction-history/async"
+    },
+    {
+      "method": "POST",
+      "path": "/events/backfill-market-signals"
+    },
+    {
+      "method": "POST",
+      "path": "/events/backfill-market-signals/async"
+    },
+    {
+      "method": "POST",
+      "path": "/events/backfill-validation-history"
+    },
+    {
+      "method": "POST",
+      "path": "/events/backfill-validation-history/async"
+    },
+    {
+      "method": "GET",
+      "path": "/events/by-stock/{ts_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/events/chains"
+    },
+    {
+      "method": "GET",
+      "path": "/events/impacts"
+    },
+    {
+      "method": "POST",
+      "path": "/events/sync-market-signals"
+    },
+    {
+      "method": "POST",
+      "path": "/events/sync-market-signals/async"
+    },
+    {
+      "method": "POST",
+      "path": "/events/validate-market"
+    },
+    {
+      "method": "POST",
+      "path": "/fundamentals/incremental-sync/async"
+    },
+    {
+      "method": "POST",
+      "path": "/fundamentals/incremental-sync/targets"
+    },
+    {
+      "method": "GET",
+      "path": "/fundamentals/{ts_code}/balance"
+    },
+    {
+      "method": "GET",
+      "path": "/fundamentals/{ts_code}/cache-status"
+    },
+    {
+      "method": "GET",
+      "path": "/fundamentals/{ts_code}/cashflow"
+    },
+    {
+      "method": "GET",
+      "path": "/fundamentals/{ts_code}/income"
+    },
+    {
+      "method": "GET",
+      "path": "/health"
+    },
+    {
+      "method": "GET",
+      "path": "/health/db"
+    },
+    {
+      "method": "GET",
+      "path": "/health/postgres"
+    },
+    {
+      "method": "GET",
+      "path": "/hot/concepts"
+    },
+    {
+      "method": "GET",
+      "path": "/hot/stocks"
+    },
+    {
+      "method": "GET",
+      "path": "/hot/strong"
+    },
+    {
+      "method": "GET",
+      "path": "/instruments"
+    },
+    {
+      "method": "POST",
+      "path": "/instruments"
+    },
+    {
+      "method": "GET",
+      "path": "/instruments/types"
+    },
+    {
+      "method": "GET",
+      "path": "/instruments/{ts_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/investment-accounts"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/cash-flows"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/imports"
+    },
+    {
+      "method": "POST",
+      "path": "/investment-accounts/imports/{batch_id}/confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/investment-accounts/imports/{batch_id}/revert"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/imports/{batch_id}/rows"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/news"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/overview"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/position-suggestions"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/positions"
+    },
+    {
+      "method": "POST",
+      "path": "/investment-accounts/recalculate"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/reviews"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/risk"
+    },
+    {
+      "method": "GET",
+      "path": "/investment-accounts/trades"
+    },
+    {
+      "method": "PUT",
+      "path": "/investment-accounts/{account_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/investment-accounts/{account_id}/cash-flows"
+    },
+    {
+      "method": "POST",
+      "path": "/investment-accounts/{account_id}/imports"
+    },
+    {
+      "method": "POST",
+      "path": "/investment-accounts/{account_id}/trades"
+    },
+    {
+      "method": "POST",
+      "path": "/investment-accounts/{account_id}/trades/{trade_id}/revert"
+    },
+    {
+      "method": "GET",
+      "path": "/iwencai/query"
+    },
+    {
+      "method": "GET",
+      "path": "/iwencai/status"
+    },
+    {
+      "method": "GET",
+      "path": "/llm/calls"
+    },
+    {
+      "method": "POST",
+      "path": "/llm/chat"
+    },
+    {
+      "method": "GET",
+      "path": "/macro/event-probabilities"
+    },
+    {
+      "method": "POST",
+      "path": "/market/adj-factors/sync"
+    },
+    {
+      "method": "POST",
+      "path": "/market/backfill"
+    },
+    {
+      "method": "POST",
+      "path": "/market/backfill/async"
+    },
+    {
+      "method": "GET",
+      "path": "/market/cache-status"
+    },
+    {
+      "method": "POST",
+      "path": "/market/cleanup-orphan"
+    },
+    {
+      "method": "POST",
+      "path": "/market/daily-basic/sync"
+    },
+    {
+      "method": "GET",
+      "path": "/market/daily-quotes/batch"
+    },
+    {
+      "method": "POST",
+      "path": "/market/daily-quotes/sync"
+    },
+    {
+      "method": "GET",
+      "path": "/market/dragon-tiger"
+    },
+    {
+      "method": "GET",
+      "path": "/market/dragon-tiger/desk"
+    },
+    {
+      "method": "GET",
+      "path": "/market/dragon-tiger/seats"
+    },
+    {
+      "method": "POST",
+      "path": "/market/financial-indicators/sync"
+    },
+    {
+      "method": "POST",
+      "path": "/market/holdings/sync"
+    },
+    {
+      "method": "POST",
+      "path": "/market/holdings/sync/account"
+    },
+    {
+      "method": "POST",
+      "path": "/market/holdings/sync/account/async"
+    },
+    {
+      "method": "POST",
+      "path": "/market/holdings/sync/async"
+    },
+    {
+      "method": "GET",
+      "path": "/market/holdings/ts-codes"
+    },
+    {
+      "method": "POST",
+      "path": "/market/incremental-sync"
+    },
+    {
+      "method": "POST",
+      "path": "/market/incremental-sync/async"
+    },
+    {
+      "method": "GET",
+      "path": "/market/industry-fund-flow"
+    },
+    {
+      "method": "GET",
+      "path": "/market/limit-up-pool"
+    },
+    {
+      "method": "POST",
+      "path": "/market/reconcile-stale"
+    },
+    {
+      "method": "POST",
+      "path": "/market/repair/async"
+    },
+    {
+      "method": "GET",
+      "path": "/market/sync-jobs"
+    },
+    {
+      "method": "GET",
+      "path": "/market/sync-jobs/{job_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/market/sync-jobs/{job_id}/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/market/trade-calendar/sync"
+    },
+    {
+      "method": "GET",
+      "path": "/meta"
+    },
+    {
+      "method": "GET",
+      "path": "/news"
+    },
+    {
+      "method": "GET",
+      "path": "/news/holdings"
+    },
+    {
+      "method": "POST",
+      "path": "/news/postprocess/backfill/async"
+    },
+    {
+      "method": "GET",
+      "path": "/news/search"
+    },
+    {
+      "method": "POST",
+      "path": "/news/sync"
+    },
+    {
+      "method": "POST",
+      "path": "/news/sync/async"
+    },
+    {
+      "method": "POST",
+      "path": "/news/theme-tags/backfill/async"
+    },
+    {
+      "method": "GET",
+      "path": "/news/{news_id}/object-refs"
+    },
+    {
+      "method": "POST",
+      "path": "/news/{news_id}/state"
+    },
+    {
+      "method": "GET",
+      "path": "/notifications/channels"
+    },
+    {
+      "method": "GET",
+      "path": "/notifications/logs"
+    },
+    {
+      "method": "POST",
+      "path": "/notifications/send-report"
+    },
+    {
+      "method": "POST",
+      "path": "/notifications/test"
+    },
+    {
+      "method": "GET",
+      "path": "/object-assets/{asset_id}/content"
+    },
+    {
+      "method": "GET",
+      "path": "/quant/backtest/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/quant/backtest/runs"
+    },
+    {
+      "method": "GET",
+      "path": "/quant/backtest/runs/{run_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/quant/factors"
+    },
+    {
+      "method": "POST",
+      "path": "/quant/factors/bench"
+    },
+    {
+      "method": "GET",
+      "path": "/quant/factors/{factor_id}/validation"
+    },
+    {
+      "method": "GET",
+      "path": "/quote/fund-flow/{ts_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/quote/intraday/{ts_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/quote/orderbook/{ts_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/quote/realtime"
+    },
+    {
+      "method": "GET",
+      "path": "/quote/realtime/{ts_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/recommendations"
+    },
+    {
+      "method": "POST",
+      "path": "/recommendations"
+    },
+    {
+      "method": "POST",
+      "path": "/recommendations/evaluate"
+    },
+    {
+      "method": "GET",
+      "path": "/recommendations/stats"
+    },
+    {
+      "method": "GET",
+      "path": "/reports"
+    },
+    {
+      "method": "POST",
+      "path": "/reports/premarket/generate/async"
+    },
+    {
+      "method": "GET",
+      "path": "/reports/premarket/latest"
+    },
+    {
+      "method": "GET",
+      "path": "/reports/{report_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/reports/{report_id}/status"
+    },
+    {
+      "method": "GET",
+      "path": "/research-portfolios"
+    },
+    {
+      "method": "POST",
+      "path": "/research-portfolios"
+    },
+    {
+      "method": "POST",
+      "path": "/research-portfolios/from-account-snapshot"
+    },
+    {
+      "method": "POST",
+      "path": "/research-portfolios/from-position-suggestions"
+    },
+    {
+      "method": "GET",
+      "path": "/research-portfolios/shared-with-me"
+    },
+    {
+      "method": "DELETE",
+      "path": "/research-portfolios/shares/{share_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/research-portfolios/shares/{share_id}/copy"
+    },
+    {
+      "method": "DELETE",
+      "path": "/research-portfolios/{portfolio_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/research-portfolios/{portfolio_id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/research-portfolios/{portfolio_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/research-portfolios/{portfolio_id}/archive"
+    },
+    {
+      "method": "POST",
+      "path": "/research-portfolios/{portfolio_id}/backtest"
+    },
+    {
+      "method": "GET",
+      "path": "/research-portfolios/{portfolio_id}/compare"
+    },
+    {
+      "method": "POST",
+      "path": "/research-portfolios/{portfolio_id}/copy"
+    },
+    {
+      "method": "PUT",
+      "path": "/research-portfolios/{portfolio_id}/positions"
+    },
+    {
+      "method": "DELETE",
+      "path": "/research-portfolios/{portfolio_id}/positions/{ts_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/research-portfolios/{portfolio_id}/rebalance-draft"
+    },
+    {
+      "method": "GET",
+      "path": "/research-portfolios/{portfolio_id}/risk-budget"
+    },
+    {
+      "method": "GET",
+      "path": "/research-portfolios/{portfolio_id}/shares"
+    },
+    {
+      "method": "POST",
+      "path": "/research-portfolios/{portfolio_id}/shares"
+    },
+    {
+      "method": "POST",
+      "path": "/research/download/{info_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/research/insights/{info_code}"
+    },
+    {
+      "method": "POST",
+      "path": "/research/insights/{info_code}/async"
+    },
+    {
+      "method": "GET",
+      "path": "/research/list"
+    },
+    {
+      "method": "GET",
+      "path": "/research/stocks/{ts_code}/signals"
+    },
+    {
+      "method": "PUT",
+      "path": "/scheduler/jobs/{name}/toggle"
+    },
+    {
+      "method": "POST",
+      "path": "/scheduler/jobs/{name}/trigger"
+    },
+    {
+      "method": "GET",
+      "path": "/scheduler/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/scheduler/start"
+    },
+    {
+      "method": "GET",
+      "path": "/scheduler/status"
+    },
+    {
+      "method": "POST",
+      "path": "/scheduler/stop"
+    },
+    {
+      "method": "POST",
+      "path": "/shadow-account/analyze"
+    },
+    {
+      "method": "GET",
+      "path": "/shadow-account/{shadow_account_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/stocks/search"
+    },
+    {
+      "method": "GET",
+      "path": "/stocks/{ts_code}"
+    },
+    {
+      "method": "GET",
+      "path": "/stocks/{ts_code}/adj-factors"
+    },
+    {
+      "method": "POST",
+      "path": "/stocks/{ts_code}/analyze"
+    },
+    {
+      "method": "POST",
+      "path": "/stocks/{ts_code}/analyze/async"
+    },
+    {
+      "method": "GET",
+      "path": "/stocks/{ts_code}/daily-basic"
+    },
+    {
+      "method": "GET",
+      "path": "/stocks/{ts_code}/daily-quotes"
+    },
+    {
+      "method": "GET",
+      "path": "/stocks/{ts_code}/financial-indicators"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/types"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/{task_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/{task_id}/cancel"
+    },
+    {
+      "method": "GET",
+      "path": "/technical/{ts_code}/indicators"
+    },
+    {
+      "method": "GET",
+      "path": "/technical/{ts_code}/signals"
+    },
+    {
+      "method": "GET",
+      "path": "/themes"
+    },
+    {
+      "method": "POST",
+      "path": "/themes"
+    },
+    {
+      "method": "DELETE",
+      "path": "/themes/{theme_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/themes/{theme_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/themes/{theme_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/themes/{theme_id}/members"
+    },
+    {
+      "method": "POST",
+      "path": "/themes/{theme_id}/members"
+    },
+    {
+      "method": "DELETE",
+      "path": "/themes/{theme_id}/members/{ts_code}"
+    },
+    {
+      "method": "POST",
+      "path": "/trade-journal/analyze"
+    },
+    {
+      "method": "GET",
+      "path": "/trade-plans"
+    },
+    {
+      "method": "POST",
+      "path": "/trade-plans"
+    },
+    {
+      "method": "GET",
+      "path": "/trade-plans/{plan_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/trade-plans/{plan_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/trade-plans/{plan_id}/confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/trade-plans/{plan_id}/link-trade"
+    },
+    {
+      "method": "GET",
+      "path": "/watchlist"
+    },
+    {
+      "method": "POST",
+      "path": "/watchlist"
+    },
+    {
+      "method": "GET",
+      "path": "/watchlist-groups"
+    },
+    {
+      "method": "POST",
+      "path": "/watchlist-groups"
+    },
+    {
+      "method": "DELETE",
+      "path": "/watchlist-groups/{group_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/watchlist-groups/{group_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/watchlist-groups/{group_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/watchlist/batch"
+    },
+    {
+      "method": "PATCH",
+      "path": "/watchlist/{item_id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/watchlist/{ts_code}"
+    },
+    {
+      "method": "POST",
+      "path": "/workflows/event-driven-report/async"
+    }
+  ]
+}

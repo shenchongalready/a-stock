@@ -1,0 +1,59 @@
+{
+	admin 127.0.0.1:2019
+	email {$ACME_EMAIL}
+	auto_https disable_redirects
+}
+
+https://{$ASTOCK_SITE_ADDRESS:a-stock.cc}, https://www.{$ASTOCK_SITE_ADDRESS:a-stock.cc} {
+	encode zstd gzip
+
+	@www host www.{$ASTOCK_SITE_ADDRESS:a-stock.cc}
+	redir @www https://{$ASTOCK_SITE_ADDRESS:a-stock.cc}{uri} permanent
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+
+	@api path /api /api/*
+	handle @api {
+		uri strip_prefix /api
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv
+		route {
+			try_files {path} /index.html
+
+			@immutable path /assets/*
+			header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+			@html path /index.html
+			header @html Cache-Control "no-cache"
+
+			file_server
+		}
+	}
+
+	# Access logging stays disabled until the observability phase installs a
+	# field-level redaction policy. Caddy operational errors still go to stdout.
+}
+
+# Explicit HTTP host allowlist. Domain traffic upgrades to HTTPS; direct IP or
+# any other Host is denied. HTTPS-by-IP has no matching certificate/site.
+:80 {
+	@domain host {$ASTOCK_SITE_ADDRESS:a-stock.cc} www.{$ASTOCK_SITE_ADDRESS:a-stock.cc}
+	handle @domain {
+		header -Server
+		redir https://{$ASTOCK_SITE_ADDRESS:a-stock.cc}{uri} permanent
+	}
+
+	handle {
+		header -Server
+		respond "Forbidden" 403
+	}
+}
