@@ -8,12 +8,18 @@ fi
 
 release_sha="$1"
 expected_architecture="amd64"
-local_image="astock-ci-backend:$release_sha"
-container_name="astock-ci-backend-gate-$release_sha"
+expected_wheel_sha="6d57d5e86a526e33f85a12cbb9a4e078c56aa3de9c2057981771916968863810"
+resource_key="${ASTOCK_CI_RUN_KEY:-}"
+if [[ ! "$resource_key" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+  echo "ASTOCK_CI_RUN_KEY must be a lowercase run-unique resource key" >&2
+  exit 2
+fi
+local_image="astock-ci-backend:$release_sha-$resource_key"
+container_name="astock-ci-backend-gate-$release_sha-$resource_key"
 cache_volume="${ASTOCK_CI_BACKEND_UV_CACHE_VOLUME:-}"
 cache_manifest_sha="${ASTOCK_CI_BACKEND_UV_CACHE_MANIFEST_SHA256:-}"
-gate_cache_volume="astock-ci-backend-gate-cache-$release_sha"
-gate_source_volume="astock-ci-backend-gate-source-$release_sha"
+gate_cache_volume="astock-ci-backend-gate-cache-$release_sha-$resource_key"
+gate_source_volume="astock-ci-backend-gate-source-$release_sha-$resource_key"
 
 if [[ ! "$release_sha" =~ ^[0-9a-f]{40}$ ]]; then
   echo "release must be a full lowercase commit SHA" >&2
@@ -40,6 +46,11 @@ do
     exit 2
   fi
 done
+wheel="$repo_root/third_party/mootdx/mootdx-0.11.7+astock.1-py3-none-any.whl"
+if [[ "$(sha256sum "$wheel" | awk '{print $1}')" != "$expected_wheel_sha" ]]; then
+  echo "backend compatibility wheel checksum mismatch" >&2
+  exit 4
+fi
 
 architecture="$(
   docker image inspect "$local_image" --format '{{.Architecture}}'
@@ -114,7 +125,7 @@ docker create \
       exit 2
     fi
     mkdir -p "$HOME" "$UV_CACHE_DIR"
-    deploy/ci_verify_uv_cache.sh \
+    ci/ci_verify_uv_cache.sh \
       "$UV_CACHE_DIR" \
       "$ASTOCK_CI_BACKEND_UV_CACHE_MANIFEST_SHA256"
     uv lock --check

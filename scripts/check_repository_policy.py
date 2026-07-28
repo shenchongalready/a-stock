@@ -72,6 +72,10 @@ STATIC_GOVERNANCE_PATHS = {
     "scripts/check_repository_policy.py",
     "tests/unit/test_repository_policy.py",
 }
+APPROVED_WORKFLOW_PATHS = {
+    ".gitea/workflows/backend-ci.yml",
+    ".gitea/workflows/backend-publish.yml",
+}
 
 CHINESE_FIRST_PATHS = {
     "AGENTS.md",
@@ -230,6 +234,13 @@ PRODUCTION_CONTROL_CONTENT_PATTERNS = (
         ),
     ),
 )
+PRODUCTION_CONTROL_EXCEPTIONS = {
+    "ci/ci_publish_backend_image.sh": {
+        "docker_registry_publish",
+        "acr_control",
+    },
+    ".gitea/workflows/backend-publish.yml": {"docker_registry_publish"},
+}
 RUNTIME_READ_ROOTS = ("src", "scripts", "tests")
 RUNTIME_READ_METHODS = {"open", "read_bytes", "read_text"}
 RUNTIME_READ_CONSTRUCTORS = {"Path", "pathlib.Path", "os.path.join"}
@@ -617,7 +628,7 @@ def _iter_repository_paths(root: Path) -> Iterable[str]:
 
 
 def _is_allowed_governance_path(path: str) -> bool:
-    if path in STATIC_GOVERNANCE_PATHS:
+    if path in STATIC_GOVERNANCE_PATHS or path in APPROVED_WORKFLOW_PATHS:
         return True
     if path.startswith(".gitea/issue_template/"):
         suffix = Path(path).suffix.lower()
@@ -762,8 +773,9 @@ def _production_control_content_errors(
                     fragments.append(segment or name or "")
     searchable = "\n".join(fragments)
     errors: list[str] = []
+    allowed_labels = PRODUCTION_CONTROL_EXCEPTIONS.get(path, set())
     for label, pattern in PRODUCTION_CONTROL_CONTENT_PATTERNS:
-        if pattern.search(searchable):
+        if pattern.search(searchable) and label not in allowed_labels:
             errors.append(
                 _error(
                     "repository.production_control_content",

@@ -587,6 +587,44 @@ def test_backend_gate_and_schema_verification_remain_allowed() -> None:
     )
 
 
+def test_only_exact_backend_publish_controls_are_allowed() -> None:
+    expected = {
+        "ci/ci_publish_backend_image.sh",
+        ".gitea/workflows/backend-publish.yml",
+    }
+    assert set(policy.PRODUCTION_CONTROL_EXCEPTIONS) == expected
+    for relative in expected:
+        candidate = ROOT / relative
+        assert candidate.is_file() and not candidate.is_symlink()
+        assert policy._production_control_content_errors(candidate, relative) == []
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "ci/ci_publish_backend_image_copy.sh",
+        ".gitea/workflows/backend-publish-copy.yml",
+    ],
+)
+def test_backend_publish_allowance_does_not_expand_to_copy(
+    tmp_path: Path,
+    relative: str,
+) -> None:
+    candidate = tmp_path / relative
+    candidate.parent.mkdir(parents=True)
+    candidate.write_text(
+        "#!/bin/sh\ndocker push registry.example/backend\n",
+        encoding="utf-8",
+    )
+    errors = policy.validate_repository_file_set(tmp_path, set())
+    assert any(
+        item
+        == f"repository.production_control_content: {relative}: "
+        "docker_registry_publish"
+        for item in errors
+    )
+
+
 def test_secret_like_name_is_rejected_even_beneath_template_allowlist(
     tmp_path: Path,
 ) -> None:
