@@ -51,8 +51,13 @@ if [[ -z "$acr_password" ]]; then
   echo "ACR password secret is empty" >&2
   exit 2
 fi
-if [[ -z "${RUNNER_TEMP:-}" || "$manifest_root" != "$RUNNER_TEMP" ]]; then
-  echo "backend release manifest root must equal RUNNER_TEMP" >&2
+if [[ -z "${RUNNER_TEMP:-}" ]]; then
+  echo "RUNNER_TEMP is required for backend release manifest output" >&2
+  exit 2
+fi
+expected_manifest_root="$RUNNER_TEMP/a-stock-backend-release-$resource_key"
+if [[ "$manifest_root" != "$expected_manifest_root" ]]; then
+  echo "backend release manifest root does not match this run" >&2
   exit 2
 fi
 python3 "$manifest_tool" check-target \

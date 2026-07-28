@@ -134,7 +134,10 @@ def validate_output_root(output_root: Path, *, repo_root: Path) -> None:
     if not output_root.is_dir():
         fail("backend release manifest root must be an existing directory")
     root_stat = output_root.stat()
-    if root_stat.st_uid != os.geteuid() or root_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+    if (
+        root_stat.st_uid != os.geteuid()
+        or stat.S_IMODE(root_stat.st_mode) != 0o700
+    ):
         fail("backend release manifest root ownership or permissions are unsafe")
 
     canonical_root = output_root.resolve(strict=True)

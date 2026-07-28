@@ -81,26 +81,34 @@ jobs:
           ASTOCK_ACR_PUSH_PASSWORD: ${{ secrets.ASTOCK_ACR_PUSH_PASSWORD }}
         run: |
           umask 077
-          manifest="$RUNNER_TEMP/backend-release.json"
           acr_username="$ASTOCK_ACR_PUSH_USERNAME"
           acr_password="$ASTOCK_ACR_PUSH_PASSWORD"
           unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD
+          manifest_root="$RUNNER_TEMP/a-stock-backend-release-$ASTOCK_CI_RUN_KEY"
+          manifest="$manifest_root/backend-release.json"
+          mkdir -m 0700 -- "$manifest_root"
           printf '%s' "$acr_password" |
             ASTOCK_ACR_PUSH_USERNAME="$acr_username" \
               ci/ci_publish_backend_image.sh \
                 "${{ gitea.sha }}" \
                 "${{ gitea.event_name }}" \
                 "${{ gitea.ref }}" \
-                "$RUNNER_TEMP" \
+                "$manifest_root" \
                 "$manifest"
           unset acr_username acr_password
           python3 ci/backend_release_manifest.py validate \
-            "$RUNNER_TEMP" "$manifest"
+            "$manifest_root" "$manifest"
           cat "$manifest"
       - name: Remove this run's backend publish state
         if: ${{ always() }}
         run: |
-          rm -f "$RUNNER_TEMP/backend-release.json"
+          if [[ -n "${RUNNER_TEMP:-}" &&
+                "$ASTOCK_CI_RUN_KEY" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+            manifest_root="$RUNNER_TEMP/a-stock-backend-release-$ASTOCK_CI_RUN_KEY"
+            rm -rf -- "$manifest_root"
+          else
+            echo "refusing unsafe backend release manifest cleanup" >&2
+          fi
           docker container rm --force \
             "astock-ci-backend-gate-${{ gitea.sha }}-$ASTOCK_CI_RUN_KEY" \
             >/dev/null 2>&1 || true

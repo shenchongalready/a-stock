@@ -27,6 +27,8 @@ REGISTRY = "crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com"
 REPOSITORY = f"{REGISTRY}/a_stock/astockcc_backend"
 SHA = "a" * 40
 DIGEST = "b" * 64
+RUN_KEY = "run-test-1"
+MANIFEST_DIR_PREFIX = "a-stock-backend-release-"
 
 
 def _run(
@@ -164,14 +166,16 @@ def _load_manifest_module():
 
 def test_release_manifest_is_exact_deterministic_and_current(tmp_path: Path) -> None:
     module = _load_manifest_module()
-    target = tmp_path / "backend-release.json"
+    controlled = tmp_path / "controlled"
+    controlled.mkdir(mode=0o700)
+    target = controlled / "backend-release.json"
     image = f"{REPOSITORY}@sha256:{DIGEST}"
     head = module.current_alembic_head(ROOT)
     assert head == "20260725_115"
 
     module.write_manifest(
         target,
-        output_root=tmp_path,
+        output_root=controlled,
         image=image,
         revision=SHA,
         repo_root=ROOT,
@@ -179,7 +183,7 @@ def test_release_manifest_is_exact_deterministic_and_current(tmp_path: Path) -> 
     first = target.read_bytes()
     module.write_manifest(
         target,
-        output_root=tmp_path,
+        output_root=controlled,
         image=image,
         revision=SHA,
         repo_root=ROOT,
@@ -230,12 +234,14 @@ def test_release_manifest_rejects_wrong_or_unknown_identity(
 
 def test_release_manifest_rejects_symlink_and_multiple_heads(tmp_path: Path) -> None:
     module = _load_manifest_module()
-    real = tmp_path / "real.json"
+    controlled = tmp_path / "controlled"
+    controlled.mkdir(mode=0o700)
+    real = controlled / "real.json"
     real.write_text("{}\n", encoding="utf-8")
-    link = tmp_path / "link.json"
+    link = controlled / "link.json"
     link.symlink_to(real)
     with pytest.raises(SystemExit):
-        module.load_and_validate(link, tmp_path, repo_root=ROOT)
+        module.load_and_validate(link, controlled, repo_root=ROOT)
 
     repo = tmp_path / "multi-head"
     versions = repo / "alembic/versions"
@@ -281,15 +287,16 @@ def test_release_manifest_output_root_rejects_escape_symlink_and_permissions(
             repo_root=ROOT,
         )
 
-    unsafe_root = tmp_path / "unsafe-root"
-    unsafe_root.mkdir(mode=0o777)
-    unsafe_root.chmod(0o777)
-    with pytest.raises(SystemExit):
-        module.validate_target(
-            unsafe_root / "manifest.json",
-            unsafe_root,
-            repo_root=ROOT,
-        )
+    for mode in (0o755, 0o777):
+        unsafe_root = tmp_path / f"unsafe-root-{mode:o}"
+        unsafe_root.mkdir(mode=mode)
+        unsafe_root.chmod(mode)
+        with pytest.raises(SystemExit):
+            module.validate_target(
+                unsafe_root / "manifest.json",
+                unsafe_root,
+                repo_root=ROOT,
+            )
 
 
 def test_workflows_are_backend_only_and_split_trust_boundaries() -> None:
@@ -324,6 +331,15 @@ def test_workflows_are_backend_only_and_split_trust_boundaries() -> None:
     assert 'acr_password="$ASTOCK_ACR_PUSH_PASSWORD"' in publish
     assert "unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD" in publish
     assert "unset acr_username acr_password" in publish
+    assert (
+        'manifest_root="$RUNNER_TEMP/a-stock-backend-release-$ASTOCK_CI_RUN_KEY"'
+        in publish
+    )
+    assert 'manifest="$manifest_root/backend-release.json"' in publish
+    assert 'mkdir -m 0700 -- "$manifest_root"' in publish
+    assert 'rm -rf -- "$manifest_root"' in publish
+    assert 'rm -rf -- "$RUNNER_TEMP"' not in publish
+    assert 'rm -f "$RUNNER_TEMP/backend-release.json"' not in publish
     assert publish.index("unset ASTOCK_ACR_PUSH_USERNAME") < publish.index(
         "ci/ci_publish_backend_image.sh"
     )
@@ -357,6 +373,11 @@ def test_scripts_pin_backend_registry_platform_and_offline_inputs() -> None:
     )
     first_child = min(publish.index("python3 "), publish.index("docker image inspect"))
     assert credential_capture < credential_unset < first_child
+    assert (
+        'expected_manifest_root="$RUNNER_TEMP/'
+        'a-stock-backend-release-$resource_key"' in publish
+    )
+    assert '"$manifest_root" != "$expected_manifest_root"' in publish
     assert "ASTOCK_CI_RUN_KEY" in build
     assert "ASTOCK_CI_RUN_KEY" in gate
     assert "ASTOCK_CI_RUN_KEY" in publish
@@ -438,8 +459,18 @@ exec '{os.sys.executable}' "$@"
     wrapper.chmod(0o755)
 
 
-def _publish_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
+def _manifest_root(tmp_path: Path, *, run_key: str = RUN_KEY) -> Path:
+    return tmp_path / f"{MANIFEST_DIR_PREFIX}{run_key}"
+
+
+def _publish_env(
+    tmp_path: Path,
+    *,
+    create_manifest_root: bool = True,
+) -> tuple[dict[str, str], Path]:
     bin_dir, log = _fake_docker(tmp_path)
+    if create_manifest_root:
+        _manifest_root(tmp_path).mkdir(mode=0o700)
     env = os.environ.copy()
     env.update(
         {
@@ -449,7 +480,7 @@ def _publish_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
             "FAKE_REPOSITORY": REPOSITORY,
             "FAKE_DIGEST": DIGEST,
             "ASTOCK_ACR_PUSH_USERNAME": "backend-publisher",
-            "ASTOCK_CI_RUN_KEY": "run-test-1",
+            "ASTOCK_CI_RUN_KEY": RUN_KEY,
             "RUNNER_TEMP": str(tmp_path),
         }
     )
@@ -466,13 +497,14 @@ def test_publish_rejects_untrusted_identity_before_docker(
     ref: str,
 ) -> None:
     env, log = _publish_env(tmp_path)
-    manifest = tmp_path / "manifest.json"
+    manifest_root = _manifest_root(tmp_path)
+    manifest = manifest_root / "manifest.json"
     completed = _run(
         PUBLISH,
         SHA,
         event,
         ref,
-        tmp_path,
+        manifest_root,
         manifest,
         env=env,
         input_text="secret",
@@ -492,13 +524,14 @@ def test_publish_is_immutable_and_existing_identity_is_idempotent(
 ) -> None:
     env, log = _publish_env(tmp_path)
     env["FAKE_REMOTE_EXISTS"] = remote_exists
-    manifest = tmp_path / "manifest.json"
+    manifest_root = _manifest_root(tmp_path)
+    manifest = manifest_root / "manifest.json"
     completed = _run(
         PUBLISH,
         SHA,
         "push",
         "refs/heads/master",
-        tmp_path,
+        manifest_root,
         manifest,
         env=env,
         input_text="secret",
@@ -518,13 +551,14 @@ def test_publish_existing_conflict_fails_without_push_or_manifest(
 ) -> None:
     env, log = _publish_env(tmp_path)
     env.update({"FAKE_REMOTE_EXISTS": "1", "FAKE_CONFLICT": "1"})
-    manifest = tmp_path / "manifest.json"
+    manifest_root = _manifest_root(tmp_path)
+    manifest = manifest_root / "manifest.json"
     completed = _run(
         PUBLISH,
         SHA,
         "push",
         "refs/heads/master",
-        tmp_path,
+        manifest_root,
         manifest,
         env=env,
         input_text="secret",
@@ -551,14 +585,15 @@ def test_publish_children_never_inherit_credentials_or_emit_markers(
             "FAKE_REMOTE_EXISTS": "1",
         }
     )
-    manifest = tmp_path / "manifest.json"
+    manifest_root = _manifest_root(tmp_path)
+    manifest = manifest_root / "manifest.json"
 
     completed = _run(
         PUBLISH,
         SHA,
         "push",
         "refs/heads/master",
-        tmp_path,
+        manifest_root,
         manifest,
         env=env,
         input_text=password_marker,
@@ -578,12 +613,13 @@ def test_publish_children_never_inherit_credentials_or_emit_markers(
 
 def test_manifest_escape_fails_before_any_docker_or_login(tmp_path: Path) -> None:
     env, log = _publish_env(tmp_path)
+    manifest_root = _manifest_root(tmp_path)
     completed = _run(
         PUBLISH,
         SHA,
         "push",
         "refs/heads/master",
-        tmp_path,
+        manifest_root,
         Path("/private/etc/passwd"),
         env=env,
         input_text="secret",
@@ -592,25 +628,143 @@ def test_manifest_escape_fails_before_any_docker_or_login(tmp_path: Path) -> Non
     assert not log.exists()
 
 
-def test_publish_rejects_caller_substituted_manifest_root_before_docker(
+@pytest.mark.parametrize(
+    "case",
+    [
+        "replacement-root",
+        "other-run-root",
+        "relative-root",
+        "filesystem-root",
+        "out-of-bounds-target",
+        "relative-target",
+        "root-as-target",
+    ],
+)
+def test_publish_rejects_unsafe_manifest_root_or_target_before_docker(
     tmp_path: Path,
+    case: str,
 ) -> None:
     env, log = _publish_env(tmp_path)
-    substituted_root = tmp_path / "caller-root"
-    substituted_root.mkdir(mode=0o700)
+    manifest_root = _manifest_root(tmp_path)
+    manifest = manifest_root / "manifest.json"
+    if case == "replacement-root":
+        manifest_root = tmp_path / "caller-root"
+        manifest_root.mkdir(mode=0o700)
+        manifest = manifest_root / "manifest.json"
+    elif case == "other-run-root":
+        manifest_root = _manifest_root(tmp_path, run_key="run-test-2")
+        manifest_root.mkdir(mode=0o700)
+        manifest = manifest_root / "manifest.json"
+    elif case == "relative-root":
+        manifest_root = Path(f"{MANIFEST_DIR_PREFIX}{RUN_KEY}")
+        manifest = manifest_root / "manifest.json"
+    elif case == "filesystem-root":
+        manifest_root = Path("/")
+        manifest = Path("/backend-release.json")
+    elif case == "out-of-bounds-target":
+        manifest = tmp_path / "escape.json"
+    elif case == "relative-target":
+        manifest = Path("relative-manifest.json")
+    elif case == "root-as-target":
+        manifest = manifest_root
+
     completed = _run(
         PUBLISH,
         SHA,
         "push",
         "refs/heads/master",
-        substituted_root,
-        substituted_root / "manifest.json",
+        manifest_root,
+        manifest,
         env=env,
         input_text="secret",
     )
     assert completed.returncode != 0
-    assert "must equal RUNNER_TEMP" in completed.stderr
     assert not log.exists()
+
+
+@pytest.mark.parametrize("case", ["symlink", "mode-0755", "mode-0777"])
+def test_publish_rejects_unsafe_run_directory_before_docker(
+    tmp_path: Path,
+    case: str,
+) -> None:
+    env, log = _publish_env(tmp_path, create_manifest_root=False)
+    manifest_root = _manifest_root(tmp_path)
+    if case == "symlink":
+        target = tmp_path / "symlink-target"
+        target.mkdir(mode=0o700)
+        manifest_root.symlink_to(target, target_is_directory=True)
+    else:
+        manifest_root.mkdir(mode=0o700)
+        manifest_root.chmod(int(case.removeprefix("mode-"), 8))
+
+    completed = _run(
+        PUBLISH,
+        SHA,
+        "push",
+        "refs/heads/master",
+        manifest_root,
+        manifest_root / "manifest.json",
+        env=env,
+        input_text="secret",
+    )
+    assert completed.returncode != 0
+    assert not log.exists()
+
+
+def test_publish_rejects_symlink_runner_temp_ancestor_before_docker(
+    tmp_path: Path,
+) -> None:
+    env, log = _publish_env(tmp_path, create_manifest_root=False)
+    real_runner_temp = tmp_path / "real-runner-temp"
+    real_runner_temp.mkdir(mode=0o700)
+    real_manifest_root = _manifest_root(real_runner_temp)
+    real_manifest_root.mkdir(mode=0o700)
+    runner_temp_link = tmp_path / "runner-temp-link"
+    runner_temp_link.symlink_to(real_runner_temp, target_is_directory=True)
+    env["RUNNER_TEMP"] = str(runner_temp_link)
+    manifest_root = _manifest_root(runner_temp_link)
+
+    completed = _run(
+        PUBLISH,
+        SHA,
+        "push",
+        "refs/heads/master",
+        manifest_root,
+        manifest_root / "manifest.json",
+        env=env,
+        input_text="secret",
+    )
+    assert completed.returncode != 0
+    assert not log.exists()
+
+
+def test_publish_accepts_owned_0700_run_directory_under_wide_runner_temp(
+    tmp_path: Path,
+) -> None:
+    env, log = _publish_env(tmp_path)
+    env["FAKE_REMOTE_EXISTS"] = "1"
+    manifest_root = _manifest_root(tmp_path)
+    tmp_path.chmod(0o777)
+    try:
+        completed = _run(
+            PUBLISH,
+            SHA,
+            "push",
+            "refs/heads/master",
+            manifest_root,
+            manifest_root / "manifest.json",
+            env=env,
+            input_text="secret",
+        )
+    finally:
+        tmp_path.chmod(0o700)
+
+    assert completed.returncode == 0, completed.stderr
+    assert stat.S_IMODE(manifest_root.stat().st_mode) == 0o700
+    assert sum(
+        line.startswith("login ")
+        for line in log.read_text(encoding="utf-8").splitlines()
+    ) == 1
 
 
 def test_bad_build_selectors_fail_before_any_docker_call(tmp_path: Path) -> None:
