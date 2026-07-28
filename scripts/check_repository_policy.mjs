@@ -20,9 +20,34 @@ const EXPECTED_DESIGN_REFERENCES = Object.freeze(
   ["design/reference/support.js", "design/reference/投研终端-重构.dc.html"],
 );
 const SAFE_NON_SECRET_PATHS = Object.freeze(["src/styles/tokens.css"]);
-const PRODUCTION_CONTROL_EXCEPTIONS = Object.freeze([]);
+const APPROVED_FRONTEND_CI_PATHS = Object.freeze([
+  ".gitea/workflows/frontend-ci.yml",
+  ".gitea/workflows/frontend-publish.yml",
+  "ci/ci_build_frontend_image.sh",
+  "ci/ci_cleanup_frontend_image.sh",
+  "ci/ci_create_handoff_pr.py",
+  "ci/ci_frontend_gate.sh",
+  "ci/ci_publish_frontend_image.sh",
+  "ci/ci_select_frontend_changes.sh",
+  "ci/frontend_handoff_manifest.py",
+  "ci/frontend_release_manifest.py",
+]);
+const PRODUCTION_CONTROL_EXCEPTIONS = Object.freeze({
+  "ci/ci_publish_frontend_image.sh": Object.freeze(["container registry write"]),
+  "scripts/check_frontend_ci_artifacts.test.mjs": Object.freeze([
+    "cluster control",
+    "container registry write",
+    "cross-repository write",
+    "package or release publish",
+    "production compose",
+    "release control",
+    "remote shell or copy",
+    "repository remote write",
+  ]),
+});
 const PRODUCTION_CONTROL_RULES = Object.freeze([
   ["container registry write", /\bdocker\s+(?:(?:--config(?:=|\s+)\S+)\s+)*(?:image\s+)?(?:login|push)\b/iu],
+  ["container registry write", /\bcapture_docker(?:_input)?\s+(?:registry-login|image-push)\b/u],
   ["container registry write", /\bdocker\s+buildx\s+build\b[^\r\n]*\s--push(?:=(?:true|1))?(?:\s|$)/iu],
   ["remote shell or copy", /\b(?:ssh|scp|rsync)\s+[^\r\n]+/iu],
   ["remote shell or copy", /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*["'](?:ssh|scp|rsync)["']/u],
@@ -112,6 +137,7 @@ function sha256(bytes) {
 function isProductionControlPath(filePath) {
   return filePath === "Makefile"
     || filePath.startsWith("scripts/")
+    || filePath.startsWith("ci/")
     || filePath.startsWith(".gitea/workflows/");
 }
 export function decodePolicyText(filePath, bytes) {
@@ -132,17 +158,17 @@ function readCurrentFile(root, filePath) {
 function validateProductionControlContent(filePath, content) {
   invariant(typeof content === "string", `current file content unreadable: ${filePath}`);
   invariant(!hasControl(content, true), `control character in production control file: ${filePath}`);
-  if (PRODUCTION_CONTROL_EXCEPTIONS.includes(filePath)) return;
+  const allowed = new Set(PRODUCTION_CONTROL_EXCEPTIONS[filePath] ?? []);
   for (const [label, pattern] of PRODUCTION_CONTROL_RULES) {
-    invariant(!pattern.test(content), `production control forbidden (${label}): ${filePath}`);
+    invariant(allowed.has(label) || !pattern.test(content), `production control forbidden (${label}): ${filePath}`);
   }
   for (const command of extractLiteralCommands(content)) {
     const label = classifyProductionCommand(command);
-    invariant(!label, `production control forbidden (${label}): ${filePath}`);
+    invariant(!label || allowed.has(label), `production control forbidden (${label}): ${filePath}`);
   }
   for (const command of extractShellCommands(filePath, content)) {
     const label = classifyProductionCommand(command);
-    invariant(!label, `production control forbidden (${label}): ${filePath}`);
+    invariant(!label || allowed.has(label), `production control forbidden (${label}): ${filePath}`);
   }
 }
 function decodeLiteral(literal) {
@@ -710,6 +736,7 @@ function isApprovedCurrentPath(filePath, targets) {
   return filePath === "SOURCE-MANIFEST.json"
     || targets.has(filePath)
     || APPROVED_GOVERNANCE_PATHS.includes(filePath)
+    || APPROVED_FRONTEND_CI_PATHS.includes(filePath)
     || APPROVED_EVOLUTION_ROOTS.some((root) => filePath.startsWith(root));
 }
 function validateProductionControls(fileMap) {

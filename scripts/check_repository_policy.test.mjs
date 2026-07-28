@@ -838,6 +838,70 @@ test("安全脚本内容继续允许演进", () => {
   assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
 });
 
+test("只精确批准 FE-SPLIT-003 workflow 与 helper 路径", () => {
+  const snapshot = clone();
+  const paths = [
+    ".gitea/workflows/frontend-ci.yml",
+    ".gitea/workflows/frontend-publish.yml",
+    "ci/ci_build_frontend_image.sh",
+    "ci/ci_cleanup_frontend_image.sh",
+    "ci/ci_create_handoff_pr.py",
+    "ci/ci_frontend_gate.sh",
+    "ci/ci_publish_frontend_image.sh",
+    "ci/ci_select_frontend_changes.sh",
+    "ci/frontend_handoff_manifest.py",
+    "ci/frontend_release_manifest.py",
+  ];
+  assert.ok(paths.every((filePath) => findFile(snapshot, filePath)));
+  assert.doesNotThrow(() => validateRepositorySnapshot(snapshot));
+});
+
+expectFailure(
+  "发布 helper 复制到其他 ci 路径仍拒绝",
+  (snapshot) => {
+    addFile(
+      snapshot,
+      "ci/copied-publisher.sh",
+      findFile(snapshot, "ci/ci_publish_frontend_image.sh").content,
+    );
+  },
+  /production control forbidden|unapproved repository file/u,
+);
+
+expectFailure(
+  "发布 helper 复制到 scripts 仍拒绝生产控制",
+  (snapshot) => {
+    addFile(
+      snapshot,
+      "scripts/copied-publisher.sh",
+      findFile(snapshot, "ci/ci_publish_frontend_image.sh").content,
+    );
+  },
+  /production control forbidden \(container registry write\)/u,
+);
+
+expectFailure(
+  "获准发布 helper 仍不得混入远程 shell",
+  (snapshot) => {
+    findFile(snapshot, "ci/ci_publish_frontend_image.sh").content += `\n${command("ssh", "root@production")}\n`;
+  },
+  /production control forbidden \(remote shell or copy\)/u,
+);
+
+expectFailure(
+  "获准发布 helper 仍不得混入远端仓库写",
+  (snapshot) => {
+    findFile(snapshot, "ci/ci_publish_frontend_image.sh").content += `\n${command("git", "push", "origin", "master")}\n`;
+  },
+  /production control forbidden \(repository remote write\)/u,
+);
+
+expectFailure(
+  "未批准的相邻 frontend workflow 仍拒绝",
+  (snapshot) => addFile(snapshot, ".gitea/workflows/frontend-release.yml", "name: release"),
+  /unapproved repository file/u,
+);
+
 expectFailure(
   "未批准的中性 workflow 仍 fail closed",
   (snapshot) => addFile(snapshot, ".gitea/workflows/check.yml", "name: check"),

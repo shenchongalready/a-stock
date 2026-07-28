@@ -1,0 +1,87 @@
+{
+  "name": "frontend-publish",
+  "on": {
+    "push": {"branches": ["master"]},
+    "workflow_dispatch": {}
+  },
+  "permissions": {"contents": "read"},
+  "concurrency": {
+    "group": "frontend-publish-${{ github.sha }}",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "changes": {
+      "if": "${{ github.ref == 'refs/heads/master' }}",
+      "runs-on": "a-stock-ci",
+      "outputs": {
+        "frontend": "${{ steps.select.outputs.frontend }}",
+        "source_sha": "${{ steps.select.outputs.source_sha }}"
+      },
+      "steps": [
+        {
+          "uses": "https://git.a-stock.cc/a-stock/actions-checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "fetch-depth": 0,
+            "persist-credentials": false,
+            "ref": "${{ github.sha }}"
+          }
+        },
+        {
+          "id": "select",
+          "name": "选择发布变更",
+          "shell": "bash",
+          "run": "event='${{ github.event_name }}'\nhead='${{ github.sha }}'\nif [[ \"$event\" == workflow_dispatch ]]; then\n  [[ \"$head\" =~ ^[0-9a-f]{40}$ ]] || { echo 'workflow dispatch head invalid' >&2; exit 1; }\n  git cat-file -e \"${head}^{commit}\" 2>/dev/null || { echo 'workflow dispatch head missing' >&2; exit 1; }\n  printf 'docs_only=false\\nfrontend=true\\nsource_sha=%s\\n' \"$head\" | tee -a \"$GITHUB_OUTPUT\"\nelse\n  before='${{ github.event.before }}'\n  ci/ci_select_frontend_changes.sh \"$before\" \"$head\"\nfi"
+        }
+      ]
+    },
+    "publish": {
+      "needs": ["changes"],
+      "if": "${{ github.ref == 'refs/heads/master' && needs.changes.outputs.frontend == 'true' }}",
+      "runs-on": "a-stock-ci",
+      "env": {
+        "NPM_CONFIG_CACHE": "/opt/a-stock-npm-cache",
+        "ASTOCK_CI_RUN_KEY": "publish-${{ github.run_id }}-${{ github.run_attempt }}"
+      },
+      "steps": [
+        {
+          "uses": "https://git.a-stock.cc/a-stock/actions-checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "fetch-depth": 0,
+            "persist-credentials": false,
+            "ref": "${{ github.sha }}"
+          }
+        },
+        {"name": "完整前端 Gate", "shell": "bash", "run": "ci/ci_frontend_gate.sh"},
+        {
+          "id": "build",
+          "name": "构建 linux/amd64 镜像",
+          "shell": "bash",
+          "run": "ci/ci_build_frontend_image.sh '${{ github.sha }}'\necho \"local_image=astock-frontend-ci:${{ github.sha }}-${ASTOCK_CI_RUN_KEY}\" >>\"$GITHUB_OUTPUT\""
+        },
+        {
+          "id": "publish",
+          "name": "发布 VPC ACR 前端镜像",
+          "shell": "bash",
+          "env": {
+            "ASTOCK_ACR_PUSH_USERNAME": "${{ secrets.ASTOCK_ACR_PUSH_USERNAME }}",
+            "ASTOCK_ACR_PUSH_PASSWORD": "${{ secrets.ASTOCK_ACR_PUSH_PASSWORD }}"
+          },
+          "run": "ci/ci_publish_frontend_image.sh '${{ steps.build.outputs.local_image }}'"
+        },
+        {
+          "name": "创建 Deploy digest PR",
+          "env": {
+            "ASTOCK_FRONTEND_RELEASE_BOT_TOKEN": "${{ secrets.ASTOCK_FRONTEND_RELEASE_BOT_TOKEN }}"
+          },
+          "run": "python3 ci/ci_create_handoff_pr.py --release-manifest '${{ steps.publish.outputs.release_manifest }}' --handoff-manifest '${{ steps.publish.outputs.handoff_manifest }}'"
+        },
+        {
+          "name": "精确清理本轮资源",
+          "if": "${{ always() }}",
+          "shell": "bash",
+          "run": "ci/ci_publish_frontend_image.sh --cleanup \"astock-frontend-ci:${{ github.sha }}-${ASTOCK_CI_RUN_KEY}\""
+        }
+      ]
+    }
+  }
+}
