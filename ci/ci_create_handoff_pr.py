@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import socket
 import sys
@@ -28,6 +28,25 @@ MAX_RESPONSE_BYTES = 1_048_576
 
 class HandoffError(RuntimeError):
     """Safe fixed diagnostic for a failed handoff."""
+
+
+@dataclass(frozen=True)
+class CompactComparisonCommit:
+    """Unproven commit metadata from Gitea's compact compare response."""
+
+    sha: str
+    parent_sha: str
+    paths: frozenset[str]
+
+
+@dataclass(frozen=True)
+class CompactComparison:
+    """Compact comparison that still requires independent branch SHA proof."""
+
+    commits: tuple[CompactComparisonCommit, ...]
+
+
+ComparisonResult = tuple[str, set[str]] | CompactComparison
 
 
 class HandoffApi(Protocol):
@@ -57,7 +76,7 @@ class HandoffApi(Protocol):
 
     def compare(
         self, repository: str, base: str, head: str
-    ) -> tuple[str | None, set[str]]: ...
+    ) -> ComparisonResult: ...
 
     def open_pulls(
         self, repository: str, *, base: str, head: str
@@ -108,6 +127,31 @@ def fail(message: str) -> None:
 def _exact_sha(value: object, label: str) -> str:
     if not isinstance(value, str) or not REVISION_PATTERN.fullmatch(value):
         fail(f"{label} is not a full lowercase commit SHA")
+    return value
+
+
+def _compact_object_sha(document: dict[str, object], label: str) -> str:
+    present = [
+        document[key]
+        for key in ("sha", "id")
+        if key in document
+    ]
+    if not present:
+        fail(f"{label} is missing")
+    normalized = [_exact_sha(value, label) for value in present]
+    if len(set(normalized)) != 1:
+        fail(f"{label} fields disagree")
+    return normalized[0]
+
+
+def _comparison_path(value: object) -> str:
+    if not isinstance(value, str) or not value or "\\" in value:
+        fail("handoff comparison file list is invalid")
+    path = PurePosixPath(value)
+    if path.is_absolute() or value.startswith("/") or any(
+        part in {"", ".", ".."} for part in path.parts
+    ):
+        fail("handoff comparison file path is unsafe")
     return value
 
 
@@ -373,7 +417,7 @@ class GiteaApi:
 
     def compare(
         self, repository: str, base: str, head: str
-    ) -> tuple[str | None, set[str]]:
+    ) -> ComparisonResult:
         repo = self._repo(repository)
         comparison = parse.quote(f"{base}...{head}", safe="")
         _status, document = self._request(
@@ -384,17 +428,60 @@ class GiteaApi:
         if not isinstance(document, dict):
             fail("handoff comparison response is invalid")
         if set(document) == {"commits", "total_commits"}:
+            total_commits = document["total_commits"]
+            commits = document["commits"]
             if (
-                type(document["total_commits"]) is int
-                and document["total_commits"] == 0
-                and document["commits"] == []
+                type(total_commits) is not int
+                or total_commits < 0
+                or not isinstance(commits, list)
+                or total_commits != len(commits)
             ):
-                # Gitea 1.27 omits merge_base_commit/files when a newly
-                # created branch still points at the target base.  None is an
-                # explicit sentinel: only the caller's independently observed
-                # equal branch/base SHAs may normalize it to a merge base.
-                return None, set()
-            fail("handoff empty comparison response is invalid")
+                fail("handoff compact comparison response is invalid")
+            parsed: list[CompactComparisonCommit] = []
+            seen_commits: set[str] = set()
+            seen_paths: set[str] = set()
+            for commit in commits:
+                if not isinstance(commit, dict):
+                    fail("handoff compact comparison commit is invalid")
+                sha = _compact_object_sha(
+                    commit,
+                    "handoff compact comparison commit",
+                )
+                parents = commit.get("parents")
+                files = commit.get("files")
+                if (
+                    sha in seen_commits
+                    or not isinstance(parents, list)
+                    or len(parents) != 1
+                    or not isinstance(parents[0], dict)
+                    or not isinstance(files, list)
+                    or not files
+                ):
+                    fail("handoff compact comparison commit is invalid")
+                parent_sha = _compact_object_sha(
+                    parents[0],
+                    "handoff compact comparison parent",
+                )
+                if parent_sha == sha:
+                    fail("handoff compact comparison commit is self-parented")
+                paths: set[str] = set()
+                for item in files:
+                    if not isinstance(item, dict):
+                        fail("handoff compact comparison file list is invalid")
+                    path = _comparison_path(item.get("filename"))
+                    if path in paths or path in seen_paths:
+                        fail("handoff comparison contains duplicate paths")
+                    paths.add(path)
+                seen_commits.add(sha)
+                seen_paths.update(paths)
+                parsed.append(
+                    CompactComparisonCommit(
+                        sha=sha,
+                        parent_sha=parent_sha,
+                        paths=frozenset(paths),
+                    )
+                )
+            return CompactComparison(tuple(parsed))
         merge_base = document.get("merge_base_commit")
         files = document.get("files")
         if not isinstance(merge_base, dict) or not isinstance(files, list):
@@ -405,9 +492,9 @@ class GiteaApi:
         )
         changed: set[str] = set()
         for item in files:
-            if not isinstance(item, dict) or not isinstance(item.get("filename"), str):
+            if not isinstance(item, dict):
                 fail("handoff comparison file list is invalid")
-            changed.add(item["filename"])
+            changed.add(_comparison_path(item.get("filename")))
         if len(changed) != len(files):
             fail("handoff comparison contains duplicate paths")
         return merge_base_sha, changed
@@ -545,8 +632,46 @@ def _compare_with_sha_proof(
     branch: str,
     branch_sha: str,
 ) -> tuple[str, set[str]]:
-    merge_base, changed = api.compare(repository, "master", branch)
-    if merge_base is None:
+    comparison = api.compare(repository, "master", branch)
+    if isinstance(comparison, CompactComparison):
+        commits = comparison.commits
+        if not commits:
+            if branch_sha != base_sha:
+                fail("handoff empty comparison SHA proof failed")
+            return base_sha, set()
+        commit_by_sha = {commit.sha: commit for commit in commits}
+        if len(commit_by_sha) != len(commits):
+            fail("handoff compact comparison contains a repeated commit")
+        if base_sha in commit_by_sha:
+            fail("handoff compact comparison contains its base commit")
+        if any(commit.sha == commit.parent_sha for commit in commits):
+            fail("handoff compact comparison commit is self-parented")
+        if commits[0].sha != branch_sha:
+            fail("handoff compact comparison head SHA proof failed")
+        visited: list[str] = []
+        visited_set: set[str] = set()
+        cursor = branch_sha
+        while cursor != base_sha:
+            if cursor in visited_set:
+                fail("handoff compact comparison commit chain contains a cycle")
+            commit = commit_by_sha.get(cursor)
+            if commit is None:
+                fail("handoff compact comparison commit chain is incomplete")
+            visited.append(cursor)
+            visited_set.add(cursor)
+            cursor = commit.parent_sha
+        if len(visited) != len(commits):
+            fail("handoff compact comparison commit chain is incomplete")
+        if visited != [commit.sha for commit in commits]:
+            fail("handoff compact comparison commit order is invalid")
+        changed = {
+            path
+            for commit in commits
+            for path in commit.paths
+        }
+        return base_sha, changed
+    merge_base, changed = comparison
+    if not merge_base:
         if changed or branch_sha != base_sha:
             fail("handoff empty comparison SHA proof failed")
         return base_sha, set()

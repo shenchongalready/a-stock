@@ -287,11 +287,13 @@ class FakeApi:
         self.files: dict[str, dict[str, bytes]] = {"master": {}}
         self.pulls: list[dict[str, object]] = []
         self.file_writes: list[tuple[str, str, str | None]] = []
+        self.branch_commits: dict[str, list[bot.CompactComparisonCommit]] = {}
         self.remote_writes = 0
         self.fail_method: str | None = None
         self.drift_after_write = False
         self.drift_blob_before_write: tuple[str, str] | None = None
         self.empty_compare_for_unchanged = True
+        self.compact_compare = True
         self.drift_blank_branch_sha = False
 
     def _fail(self, method: str) -> None:
@@ -324,6 +326,7 @@ class FakeApi:
         if self.drift_blank_branch_sha:
             self.branches[branch] = "e" * 40
         self.branch_bases[branch] = self.master_sha
+        self.branch_commits[branch] = []
         self.files[branch] = dict(self.files["master"])
         return self.master_sha
 
@@ -369,13 +372,23 @@ class FakeApi:
         self.remote_writes += 1
         self.file_writes.append((method, path, previous_sha))
         self.files[branch][path] = content
-        self.branches[branch] = hashlib.sha1(
+        parent_sha = self.branches[branch]
+        commit_sha = hashlib.sha1(
             f"{branch}:{self.remote_writes}".encode("utf-8")
         ).hexdigest()
+        self.branches[branch] = commit_sha
+        self.branch_commits[branch].insert(
+            0,
+            bot.CompactComparisonCommit(
+                sha=commit_sha,
+                parent_sha=parent_sha,
+                paths=frozenset({path}),
+            ),
+        )
 
     def compare(
         self, repository: str, base: str, head: str
-    ) -> tuple[str | None, set[str]]:
+    ) -> bot.ComparisonResult:
         self._fail("compare")
         assert base == "master"
         base_files = self.files["master"]
@@ -387,7 +400,18 @@ class FakeApi:
             if base_files.get(path) != head_files.get(path)
         }
         if not changed and self.empty_compare_for_unchanged:
-            return None, set()
+            return bot.CompactComparison(())
+        commit_paths = {
+            path
+            for commit in self.branch_commits.get(head, [])
+            for path in commit.paths
+        }
+        if (
+            self.compact_compare
+            and self.branch_bases[head] == self.master_sha
+            and commit_paths == changed
+        ):
+            return bot.CompactComparison(tuple(self.branch_commits[head]))
         return self.branch_bases[head], changed
 
     def open_pulls(
@@ -472,6 +496,28 @@ def test_fake_api_first_create_and_same_sha_idempotent_reuse(
     assert len(api.pulls) == 1
 
 
+def test_completed_compact_branch_creates_missing_pr_without_new_file_writes(
+    artifacts: dict[str, Any],
+) -> None:
+    api, first = _created_deploy(artifacts)
+    api.pulls.clear()
+    writes_before = list(api.file_writes)
+    remote_writes_before = api.remote_writes
+
+    recreated = bot.create_or_reuse_handoff(
+        "deploy",
+        artifacts["handoff_path"],
+        artifacts["output_root"],
+        repo_root=ROOT,
+        api=api,
+    )
+
+    assert recreated == {**first, "pr_status": "created"}
+    assert api.file_writes == writes_before
+    assert api.remote_writes == remote_writes_before + 1
+    assert len(api.pulls) == 1
+
+
 def _created_deploy(
     artifacts: dict[str, Any],
 ) -> tuple[FakeApi, dict[str, object]]:
@@ -529,7 +575,11 @@ def test_existing_deploy_artifacts_update_only_real_master_differences(
         bot._git_blob_sha(api.files["master"][current_path]),
         bot._git_blob_sha(api.files["master"][handoff_path]),
     ]
-    assert api.compare("a-stock/a-stock-deploy", "master", branch)[1] == {
+    comparison = api.compare("a-stock/a-stock-deploy", "master", branch)
+    assert isinstance(comparison, bot.CompactComparison)
+    assert {
+        path for commit in comparison.commits for path in commit.paths
+    } == {
         current_path,
         handoff_path,
     }
@@ -692,6 +742,34 @@ class SequenceTransport:
         return self.responses.pop(0)
 
 
+class CompareOnlyApi:
+    def __init__(self, comparison: bot.ComparisonResult) -> None:
+        self.comparison = comparison
+
+    def compare(
+        self,
+        repository: str,
+        base: str,
+        head: str,
+    ) -> bot.ComparisonResult:
+        assert repository == "a-stock/a-stock-deploy"
+        assert base == "master"
+        assert head.startswith("bot/backend-release/")
+        return self.comparison
+
+
+def _compact_commit_document(
+    sha: str,
+    parent_sha: str,
+    *paths: str,
+) -> dict[str, object]:
+    return {
+        "files": [{"filename": path} for path in paths],
+        "parents": [{"sha": parent_sha}],
+        "sha": sha,
+    }
+
+
 def test_gitea_file_api_uses_404_post_and_blob_guarded_put() -> None:
     content = b"existing\n"
     blob_sha = bot._git_blob_sha(content)
@@ -785,7 +863,7 @@ def test_gitea_127_exact_empty_compare_returns_unproven_sentinel() -> None:
         "a-stock/a-stock-deploy",
         "master",
         f"bot/backend-release/{HEAD}",
-    ) == (None, set())
+    ) == bot.CompactComparison(())
 
 
 @pytest.mark.parametrize(
@@ -817,7 +895,7 @@ def test_gitea_empty_compare_inconsistent_partial_and_wrong_types_fail_closed(
         )
 
 
-def test_gitea_nonempty_compare_still_requires_merge_base_and_files() -> None:
+def test_gitea_full_nonempty_compare_still_requires_merge_base_and_files() -> None:
     path = "releases/backend/current.json"
     api = bot.GiteaApi(
         "x" * 24,
@@ -836,6 +914,399 @@ def test_gitea_nonempty_compare_still_requires_merge_base_and_files() -> None:
         "master",
         f"bot/backend-release/{HEAD}",
     ) == (TARGET_MASTER, {path})
+
+
+def test_gitea_127_nonempty_compact_compare_is_parsed_but_unproven() -> None:
+    current_path = "releases/backend/current.json"
+    handoff_path = "releases/backend/handoff.json"
+    schema_path = "releases/backend/schema-verification/20260725_115.sql"
+    newest = "e" * 40
+    middle = "d" * 40
+    oldest = "9" * 40
+    api = bot.GiteaApi(
+        "x" * 24,
+        transport=FixedTransport(
+            200,
+            {
+                "commits": [
+                    _compact_commit_document(newest, middle, schema_path),
+                    _compact_commit_document(middle, oldest, handoff_path),
+                    _compact_commit_document(oldest, TARGET_MASTER, current_path),
+                ],
+                "total_commits": 3,
+            },
+        ),
+    )
+
+    comparison = api.compare(
+        "a-stock/a-stock-deploy",
+        "master",
+        f"bot/backend-release/{HEAD}",
+    )
+
+    assert comparison == bot.CompactComparison(
+        (
+            bot.CompactComparisonCommit(
+                newest, middle, frozenset({schema_path})
+            ),
+            bot.CompactComparisonCommit(
+                middle, oldest, frozenset({handoff_path})
+            ),
+            bot.CompactComparisonCommit(
+                oldest, TARGET_MASTER, frozenset({current_path})
+            ),
+        )
+    )
+    assert bot._compare_with_sha_proof(
+        CompareOnlyApi(comparison),
+        repository="a-stock/a-stock-deploy",
+        base_sha=TARGET_MASTER,
+        branch=f"bot/backend-release/{HEAD}",
+        branch_sha=newest,
+    ) == (
+        TARGET_MASTER,
+        {current_path, handoff_path, schema_path},
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "commits": [
+                _compact_commit_document("e" * 40, TARGET_MASTER, "safe.json")
+            ],
+            "total_commits": 2,
+        },
+        {
+            "commits": [
+                {
+                    **_compact_commit_document(
+                        "e" * 40, TARGET_MASTER, "safe.json"
+                    ),
+                    "parents": [
+                        {"sha": TARGET_MASTER},
+                        {"sha": "d" * 40},
+                    ],
+                }
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                {
+                    **_compact_commit_document(
+                        "e" * 40, TARGET_MASTER, "safe.json"
+                    ),
+                    "files": [],
+                }
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                {
+                    "files": [{"filename": "safe.json"}],
+                    "sha": "e" * 40,
+                }
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                {
+                    **_compact_commit_document(
+                        "e" * 40, TARGET_MASTER, "safe.json"
+                    ),
+                    "id": "d" * 40,
+                }
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                {
+                    **_compact_commit_document(
+                        "e" * 40, TARGET_MASTER, "safe.json"
+                    ),
+                    "parents": [
+                        {
+                            "id": "d" * 40,
+                            "sha": TARGET_MASTER,
+                        }
+                    ],
+                }
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                {
+                    **_compact_commit_document(
+                        "e" * 40, TARGET_MASTER, "safe.json"
+                    ),
+                    "files": "safe.json",
+                }
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                _compact_commit_document(
+                    "e" * 40,
+                    TARGET_MASTER,
+                    "safe.json",
+                    "safe.json",
+                )
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                _compact_commit_document(
+                    "e" * 40, "d" * 40, "first.json"
+                ),
+                _compact_commit_document(
+                    "d" * 40, TARGET_MASTER, "first.json"
+                ),
+            ],
+            "total_commits": 2,
+        },
+        {
+            "commits": [
+                _compact_commit_document(
+                    "e" * 40, "d" * 40, "first.json"
+                ),
+                _compact_commit_document(
+                    "e" * 40, TARGET_MASTER, "second.json"
+                ),
+            ],
+            "total_commits": 2,
+        },
+        {
+            "commits": [
+                _compact_commit_document(
+                    "e" * 40, "e" * 40, "self-parent.json"
+                )
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                _compact_commit_document(
+                    "e" * 40, TARGET_MASTER, "../escape.json"
+                )
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                _compact_commit_document(
+                    "e" * 40, TARGET_MASTER, "/private/etc/passwd"
+                )
+            ],
+            "total_commits": 1,
+        },
+        {
+            "commits": [
+                _compact_commit_document(
+                    "e" * 40, TARGET_MASTER, "safe.json"
+                )
+            ],
+            "total_commits": True,
+        },
+    ],
+)
+def test_gitea_nonempty_compact_compare_malformed_payload_fails_closed(
+    payload: object,
+) -> None:
+    api = bot.GiteaApi("x" * 24, transport=FixedTransport(200, payload))
+    with pytest.raises(bot.HandoffError):
+        api.compare(
+            "a-stock/a-stock-deploy",
+            "master",
+            f"bot/backend-release/{HEAD}",
+        )
+
+
+@pytest.mark.parametrize(
+    ("comparison", "branch_sha", "message"),
+    [
+        (
+            bot.CompactComparison(
+                (
+                    bot.CompactComparisonCommit(
+                        "e" * 40,
+                        TARGET_MASTER,
+                        frozenset({"safe.json"}),
+                    ),
+                )
+            ),
+            "f" * 40,
+            "head SHA proof",
+        ),
+        (
+            bot.CompactComparison(
+                (
+                    bot.CompactComparisonCommit(
+                        "e" * 40,
+                        "c" * 40,
+                        frozenset({"newer.json"}),
+                    ),
+                    bot.CompactComparisonCommit(
+                        "d" * 40,
+                        TARGET_MASTER,
+                        frozenset({"older.json"}),
+                    ),
+                )
+            ),
+            "e" * 40,
+            "commit chain is incomplete",
+        ),
+        (
+            bot.CompactComparison(
+                (
+                    bot.CompactComparisonCommit(
+                        "e" * 40,
+                        "d" * 40,
+                        frozenset({"newer.json"}),
+                    ),
+                    bot.CompactComparisonCommit(
+                        "d" * 40,
+                        "f" * 40,
+                        frozenset({"older.json"}),
+                    ),
+                )
+            ),
+            "e" * 40,
+            "commit chain is incomplete",
+        ),
+    ],
+)
+def test_compact_compare_wrong_head_chain_or_base_fails_closed(
+    comparison: bot.CompactComparison,
+    branch_sha: str,
+    message: str,
+) -> None:
+    with pytest.raises(bot.HandoffError, match=message):
+        bot._compare_with_sha_proof(
+            CompareOnlyApi(comparison),
+            repository="a-stock/a-stock-deploy",
+            base_sha=TARGET_MASTER,
+            branch=f"bot/backend-release/{HEAD}",
+            branch_sha=branch_sha,
+        )
+
+
+@pytest.mark.parametrize(
+    ("comparison", "base_sha", "branch_sha", "message"),
+    [
+        (
+            bot.CompactComparison(
+                (
+                    bot.CompactComparisonCommit(
+                        TARGET_MASTER,
+                        TARGET_MASTER,
+                        frozenset({"base-self.json"}),
+                    ),
+                )
+            ),
+            TARGET_MASTER,
+            TARGET_MASTER,
+            "contains its base commit",
+        ),
+        (
+            bot.CompactComparison(
+                (
+                    bot.CompactComparisonCommit(
+                        "a" * 40,
+                        "b" * 40,
+                        frozenset({"cycle-a.json"}),
+                    ),
+                    bot.CompactComparisonCommit(
+                        "b" * 40,
+                        "a" * 40,
+                        frozenset({"cycle-b.json"}),
+                    ),
+                )
+            ),
+            "a" * 40,
+            "a" * 40,
+            "contains its base commit",
+        ),
+        (
+            bot.CompactComparison(
+                (
+                    bot.CompactComparisonCommit(
+                        "a" * 40,
+                        "a" * 40,
+                        frozenset({"ordinary-self.json"}),
+                    ),
+                )
+            ),
+            TARGET_MASTER,
+            "a" * 40,
+            "self-parented",
+        ),
+        (
+            bot.CompactComparison(
+                (
+                    bot.CompactComparisonCommit(
+                        "a" * 40,
+                        "b" * 40,
+                        frozenset({"cycle-a.json"}),
+                    ),
+                    bot.CompactComparisonCommit(
+                        "b" * 40,
+                        "d" * 40,
+                        frozenset({"cycle-b.json"}),
+                    ),
+                    bot.CompactComparisonCommit(
+                        "d" * 40,
+                        "a" * 40,
+                        frozenset({"cycle-c.json"}),
+                    ),
+                )
+            ),
+            TARGET_MASTER,
+            "a" * 40,
+            "contains a cycle",
+        ),
+        (
+            bot.CompactComparison(
+                (
+                    bot.CompactComparisonCommit(
+                        "a" * 40,
+                        TARGET_MASTER,
+                        frozenset({"head.json"}),
+                    ),
+                    bot.CompactComparisonCommit(
+                        TARGET_MASTER,
+                        "f" * 40,
+                        frozenset({"base.json"}),
+                    ),
+                )
+            ),
+            TARGET_MASTER,
+            "a" * 40,
+            "contains its base commit",
+        ),
+    ],
+)
+def test_compact_compare_rejects_self_parent_cycles_and_embedded_base(
+    comparison: bot.CompactComparison,
+    base_sha: str,
+    branch_sha: str,
+    message: str,
+) -> None:
+    with pytest.raises(bot.HandoffError, match=message):
+        bot._compare_with_sha_proof(
+            CompareOnlyApi(comparison),
+            repository="a-stock/a-stock-deploy",
+            base_sha=base_sha,
+            branch=f"bot/backend-release/{HEAD}",
+            branch_sha=branch_sha,
+        )
 
 
 def test_empty_compare_requires_independently_equal_branch_and_master_sha(
