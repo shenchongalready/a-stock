@@ -625,6 +625,51 @@ def test_backend_publish_allowance_does_not_expand_to_copy(
     )
 
 
+def test_only_exact_cross_repository_handoff_controls_are_allowed() -> None:
+    expected = {
+        "ci/ci_create_handoff_pr.py",
+        ".gitea/workflows/backend-contract-handoff.yml",
+        ".gitea/workflows/backend-publish.yml",
+    }
+    assert set(policy.CROSS_REPOSITORY_WRITE_ALLOWED_PATHS) == expected
+    for relative in expected:
+        candidate = ROOT / relative
+        assert candidate.is_file() and not candidate.is_symlink()
+    errors = policy.validate_repository_file_set(
+        ROOT,
+        set(policy.validate_manifest(ROOT)[0]),
+    )
+    assert not any(
+        item.startswith("repository.cross_repository_write") for item in errors
+    )
+
+
+@pytest.mark.parametrize(
+    "source,relative",
+    [
+        (
+            ROOT / "ci/ci_create_handoff_pr.py",
+            "ci/ci_create_handoff_pr_copy.py",
+        ),
+        (
+            ROOT / ".gitea/workflows/backend-publish.yml",
+            ".gitea/workflows/backend-publish-copy.yml",
+        ),
+    ],
+)
+def test_cross_repository_handoff_allowance_does_not_expand_to_copy(
+    tmp_path: Path,
+    source: Path,
+    relative: str,
+) -> None:
+    candidate = tmp_path / relative
+    candidate.parent.mkdir(parents=True)
+    candidate.write_bytes(source.read_bytes())
+
+    errors = policy.validate_repository_file_set(tmp_path, set())
+    assert f"repository.cross_repository_write: {relative}" in errors
+
+
 def test_secret_like_name_is_rejected_even_beneath_template_allowlist(
     tmp_path: Path,
 ) -> None:

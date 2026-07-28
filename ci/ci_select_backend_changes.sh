@@ -63,6 +63,12 @@ changed_count=0
 while IFS= read -r -d '' path; do
   changed_count=$((changed_count + 1))
   case "$path" in
+    docs/CONTRACT-FINAL.md)
+      # The canonical HTTP contract is a backend release input, not ordinary
+      # documentation.  A contract-only commit must publish fresh handoff
+      # artifacts even when no Python source changed.
+      backend=true
+      ;;
     docs/*|AGENTS.md|README.md|LICENSE|LICENSE.*|NOTICE)
       ;;
     *)

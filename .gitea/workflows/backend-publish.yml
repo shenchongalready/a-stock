@@ -98,7 +98,21 @@ jobs:
           unset acr_username acr_password
           python3 ci/backend_release_manifest.py validate \
             "$manifest_root" "$manifest"
+          handoff="$manifest_root/backend-handoff.json"
+          python3 ci/backend_handoff_manifest.py write \
+            "$manifest_root" "$manifest" "$handoff"
+          python3 ci/backend_handoff_manifest.py validate \
+            "$manifest_root" "$manifest" "$handoff"
           cat "$manifest"
+          cat "$handoff"
+      - name: Create or reuse the backend Deploy handoff PR
+        env:
+          ASTOCK_BACKEND_RELEASE_BOT_TOKEN: ${{ secrets.ASTOCK_BACKEND_RELEASE_BOT_TOKEN }}
+        run: |
+          test "${{ gitea.ref }}" = "refs/heads/master"
+          manifest_root="$RUNNER_TEMP/a-stock-backend-release-$ASTOCK_CI_RUN_KEY"
+          python3 ci/ci_create_handoff_pr.py deploy \
+            "$manifest_root" "$manifest_root/backend-handoff.json"
       - name: Remove this run's backend publish state
         if: ${{ always() }}
         run: |

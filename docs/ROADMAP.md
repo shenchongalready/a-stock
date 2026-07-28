@@ -16,6 +16,12 @@
 3. **契约交接**：后端、前端和运维仓通过版本化契约与 Issue 交接，不复制对方源码。
 4. **业务迭代**：每项变化独立 Issue、独立分支、exact-SHA Review；迁移和运行态变化另走真核。
 
+## 当前交接边界
+
+- 后端发布以确定性 handoff manifest 绑定源码提交、不可变镜像、Alembic head、契约、路由清单和 schema verification 制品。
+- Deploy Bot 只为固定 Deploy 仓创建或复用普通交接 PR；不自动合并、不触发部署，也不修改目标仓 `master`。
+- 前端契约同步文件集已固定，但正式前端仓尚不存在；本阶段只做无网络 fake API 验证，真实联通状态保持 `Unknown / deferred to FE-SPLIT-002`。
+
 ## 冻结边界
 
 - `SOURCE-MANIFEST.json` 及其 1,502 个来源项在当前阶段不可修改。

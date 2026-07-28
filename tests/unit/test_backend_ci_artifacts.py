@@ -18,6 +18,7 @@ BUILD = ROOT / "ci/ci_build_backend_image.sh"
 PUBLISH = ROOT / "ci/ci_publish_backend_image.sh"
 MANIFEST = ROOT / "ci/backend_release_manifest.py"
 CI_WORKFLOW = ROOT / ".gitea/workflows/backend-ci.yml"
+CONTRACT_WORKFLOW = ROOT / ".gitea/workflows/backend-contract-handoff.yml"
 PUBLISH_WORKFLOW = ROOT / ".gitea/workflows/backend-publish.yml"
 CHECKOUT = (
     "https://git.a-stock.cc/a-stock/actions-checkout"
@@ -97,9 +98,16 @@ def _selection(
     ("path", "backend", "docs_only"),
     [
         ("docs/guide.md", "false", "true"),
+        ("docs/CONTRACT-FINAL.md", "true", "false"),
         ("README.md", "false", "true"),
         ("AGENTS.md", "false", "true"),
         ("contracts/contract.md", "true", "false"),
+        ("contracts/api-route-manifest.json", "true", "false"),
+        (
+            "release/schema-verification/20260725_115.sql",
+            "true",
+            "false",
+        ),
         ("src/guide.md", "true", "false"),
         (".gitea/issue_template/task.md", "true", "false"),
         ("agents/COMMON.md", "true", "false"),
@@ -323,10 +331,14 @@ def test_workflows_are_backend_only_and_split_trust_boundaries() -> None:
     assert set(re.findall(r"secrets\.([A-Z0-9_]+)", publish)) == {
         "ASTOCK_ACR_PUSH_USERNAME",
         "ASTOCK_ACR_PUSH_PASSWORD",
+        "ASTOCK_BACKEND_RELEASE_BOT_TOKEN",
     }
     assert "refs/heads/master" in publish
     assert "needs.changes.outputs.backend == 'true'" in publish
     assert "backend_release_manifest.py validate" in publish
+    assert "backend_handoff_manifest.py write" in publish
+    assert "backend_handoff_manifest.py validate" in publish
+    assert "ci_create_handoff_pr.py deploy" in publish
     assert 'acr_username="$ASTOCK_ACR_PUSH_USERNAME"' in publish
     assert 'acr_password="$ASTOCK_ACR_PUSH_PASSWORD"' in publish
     assert "unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD" in publish
@@ -909,7 +921,7 @@ def test_two_runs_use_disjoint_images_aliases_and_teardown_names(
         assert len(aliases) == 2
         assert len(removals) == 2
 
-    for workflow in (CI_WORKFLOW, PUBLISH_WORKFLOW):
+    for workflow in (CI_WORKFLOW, CONTRACT_WORKFLOW, PUBLISH_WORKFLOW):
         source = workflow.read_text(encoding="utf-8")
         assert source.count("$ASTOCK_CI_RUN_KEY") >= 4
         assert f"astock-ci-backend:${{{{ gitea.sha }}}}-$ASTOCK_CI_RUN_KEY" in source

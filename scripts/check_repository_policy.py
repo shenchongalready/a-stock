@@ -74,6 +74,7 @@ STATIC_GOVERNANCE_PATHS = {
 }
 APPROVED_WORKFLOW_PATHS = {
     ".gitea/workflows/backend-ci.yml",
+    ".gitea/workflows/backend-contract-handoff.yml",
     ".gitea/workflows/backend-publish.yml",
 }
 
@@ -241,6 +242,16 @@ PRODUCTION_CONTROL_EXCEPTIONS = {
     },
     ".gitea/workflows/backend-publish.yml": {"docker_registry_publish"},
 }
+CROSS_REPOSITORY_WRITE_ALLOWED_PATHS = {
+    "ci/ci_create_" + "handoff_pr.py",
+    ".gitea/workflows/backend-contract-handoff.yml",
+    ".gitea/workflows/backend-publish.yml",
+}
+CROSS_REPOSITORY_WRITE_MARKERS = (
+    "a-stock/" + "a-stock-deploy",
+    "a-stock/" + "a-stock-frontend",
+    "ci/ci_create_" + "handoff_pr.py",
+)
 RUNTIME_READ_ROOTS = ("src", "scripts", "tests")
 RUNTIME_READ_METHODS = {"open", "read_bytes", "read_text"}
 RUNTIME_READ_CONSTRUCTORS = {"Path", "pathlib.Path", "os.path.join"}
@@ -809,6 +820,24 @@ def _repository_path_safety_errors(
         errors.append(_error("repository.file_type", path))
         return errors
     errors.extend(_production_control_content_errors(candidate, path))
+    if (
+        path.startswith(PRODUCTION_CONTROL_SCAN_PREFIXES)
+        or path in PRODUCTION_CONTROL_SCAN_FILES
+    ):
+        try:
+            text = candidate.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            errors.append(
+                _error("repository.cross_repository_write_read", f"{path}: {exc}")
+            )
+        else:
+            if (
+                any(marker in text for marker in CROSS_REPOSITORY_WRITE_MARKERS)
+                and path not in CROSS_REPOSITORY_WRITE_ALLOWED_PATHS
+            ):
+                errors.append(
+                    _error("repository.cross_repository_write", path)
+                )
     return errors
 
 
