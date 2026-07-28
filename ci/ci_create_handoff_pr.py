@@ -57,7 +57,7 @@ class HandoffApi(Protocol):
 
     def compare(
         self, repository: str, base: str, head: str
-    ) -> tuple[str, set[str]]: ...
+    ) -> tuple[str | None, set[str]]: ...
 
     def open_pulls(
         self, repository: str, *, base: str, head: str
@@ -373,7 +373,7 @@ class GiteaApi:
 
     def compare(
         self, repository: str, base: str, head: str
-    ) -> tuple[str, set[str]]:
+    ) -> tuple[str | None, set[str]]:
         repo = self._repo(repository)
         comparison = parse.quote(f"{base}...{head}", safe="")
         _status, document = self._request(
@@ -383,6 +383,18 @@ class GiteaApi:
         )
         if not isinstance(document, dict):
             fail("handoff comparison response is invalid")
+        if set(document) == {"commits", "total_commits"}:
+            if (
+                type(document["total_commits"]) is int
+                and document["total_commits"] == 0
+                and document["commits"] == []
+            ):
+                # Gitea 1.27 omits merge_base_commit/files when a newly
+                # created branch still points at the target base.  None is an
+                # explicit sentinel: only the caller's independently observed
+                # equal branch/base SHAs may normalize it to a merge base.
+                return None, set()
+            fail("handoff empty comparison response is invalid")
         merge_base = document.get("merge_base_commit")
         files = document.get("files")
         if not isinstance(merge_base, dict) or not isinstance(files, list):
@@ -484,7 +496,17 @@ def _validate_remote_branch(
     files: dict[str, bytes],
     expected_changed: set[str],
 ) -> None:
-    merge_base, changed = api.compare(repository, "master", branch)
+    current_base_sha = api.branch_sha(repository, "master")
+    current_branch_sha = api.branch_sha(repository, branch)
+    if current_base_sha != base_sha or current_branch_sha is None:
+        fail("handoff target master or branch changed during validation")
+    merge_base, changed = _compare_with_sha_proof(
+        api,
+        repository=repository,
+        base_sha=base_sha,
+        branch=branch,
+        branch_sha=current_branch_sha,
+    )
     if merge_base != base_sha:
         fail("handoff target master baseline drifted")
     if changed != expected_changed:
@@ -513,6 +535,22 @@ def _same_remote_file(
     right: RemoteFile | None,
 ) -> bool:
     return left == right
+
+
+def _compare_with_sha_proof(
+    api: HandoffApi,
+    *,
+    repository: str,
+    base_sha: str,
+    branch: str,
+    branch_sha: str,
+) -> tuple[str, set[str]]:
+    merge_base, changed = api.compare(repository, "master", branch)
+    if merge_base is None:
+        if changed or branch_sha != base_sha:
+            fail("handoff empty comparison SHA proof failed")
+        return base_sha, set()
+    return merge_base, changed
 
 
 def create_or_reuse_handoff(
@@ -570,13 +608,19 @@ def create_or_reuse_handoff(
         )
         if created_from != base_sha:
             fail("handoff branch was not created from the observed master")
-    else:
-        _exact_sha(branch_sha, "handoff target branch")
+        branch_sha = api.branch_sha(target.repository, branch)
+        if branch_sha is None:
+            fail("handoff target branch is unavailable after creation")
+    _exact_sha(branch_sha, "handoff target branch")
+    if api.branch_sha(target.repository, "master") != base_sha:
+        fail("handoff target master changed before branch comparison")
 
-    merge_base, current_changed = api.compare(
-        target.repository,
-        "master",
-        branch,
+    merge_base, current_changed = _compare_with_sha_proof(
+        api,
+        repository=target.repository,
+        base_sha=base_sha,
+        branch=branch,
+        branch_sha=branch_sha,
     )
     if merge_base != base_sha:
         fail("handoff target master baseline drifted")

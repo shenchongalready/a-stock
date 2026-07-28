@@ -291,6 +291,8 @@ class FakeApi:
         self.fail_method: str | None = None
         self.drift_after_write = False
         self.drift_blob_before_write: tuple[str, str] | None = None
+        self.empty_compare_for_unchanged = True
+        self.drift_blank_branch_sha = False
 
     def _fail(self, method: str) -> None:
         if self.fail_method == method:
@@ -319,6 +321,8 @@ class FakeApi:
         assert branch not in self.branches
         self.remote_writes += 1
         self.branches[branch] = self.master_sha
+        if self.drift_blank_branch_sha:
+            self.branches[branch] = "e" * 40
         self.branch_bases[branch] = self.master_sha
         self.files[branch] = dict(self.files["master"])
         return self.master_sha
@@ -371,7 +375,7 @@ class FakeApi:
 
     def compare(
         self, repository: str, base: str, head: str
-    ) -> tuple[str, set[str]]:
+    ) -> tuple[str | None, set[str]]:
         self._fail("compare")
         assert base == "master"
         base_files = self.files["master"]
@@ -382,6 +386,8 @@ class FakeApi:
             for path in paths
             if base_files.get(path) != head_files.get(path)
         }
+        if not changed and self.empty_compare_for_unchanged:
+            return None, set()
         return self.branch_bases[head], changed
 
     def open_pulls(
@@ -765,6 +771,89 @@ def test_gitea_file_blob_sha_mismatch_fails_closed() -> None:
             "master",
             "releases/backend/current.json",
         )
+
+
+def test_gitea_127_exact_empty_compare_returns_unproven_sentinel() -> None:
+    api = bot.GiteaApi(
+        "x" * 24,
+        transport=FixedTransport(
+            200,
+            {"commits": [], "total_commits": 0},
+        ),
+    )
+    assert api.compare(
+        "a-stock/a-stock-deploy",
+        "master",
+        f"bot/backend-release/{HEAD}",
+    ) == (None, set())
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"commits": [], "total_commits": 1},
+        {"commits": [{}], "total_commits": 0},
+        {"commits": {}, "total_commits": 0},
+        {"commits": [], "total_commits": "0"},
+        {"commits": [], "total_commits": False},
+        {"commits": [], "files": [], "total_commits": 0},
+        {
+            "commits": [],
+            "merge_base_commit": {"sha": TARGET_MASTER},
+            "total_commits": 0,
+        },
+        {"commits": [], "total_commits": 0, "unexpected": None},
+    ],
+)
+def test_gitea_empty_compare_inconsistent_partial_and_wrong_types_fail_closed(
+    payload: object,
+) -> None:
+    api = bot.GiteaApi("x" * 24, transport=FixedTransport(200, payload))
+    with pytest.raises(bot.HandoffError, match="comparison response"):
+        api.compare(
+            "a-stock/a-stock-deploy",
+            "master",
+            f"bot/backend-release/{HEAD}",
+        )
+
+
+def test_gitea_nonempty_compare_still_requires_merge_base_and_files() -> None:
+    path = "releases/backend/current.json"
+    api = bot.GiteaApi(
+        "x" * 24,
+        transport=FixedTransport(
+            200,
+            {
+                "commits": [{"sha": "d" * 40}],
+                "files": [{"filename": path}],
+                "merge_base_commit": {"sha": TARGET_MASTER},
+                "total_commits": 1,
+            },
+        ),
+    )
+    assert api.compare(
+        "a-stock/a-stock-deploy",
+        "master",
+        f"bot/backend-release/{HEAD}",
+    ) == (TARGET_MASTER, {path})
+
+
+def test_empty_compare_requires_independently_equal_branch_and_master_sha(
+    artifacts: dict[str, Any],
+) -> None:
+    api = FakeApi()
+    api.drift_blank_branch_sha = True
+
+    with pytest.raises(bot.HandoffError, match="SHA proof"):
+        bot.create_or_reuse_handoff(
+            "deploy",
+            artifacts["handoff_path"],
+            artifacts["output_root"],
+            repo_root=ROOT,
+            api=api,
+        )
+    assert api.file_writes == []
+    assert api.pulls == []
 
 
 def test_api_4xx_5xx_and_timeout_are_fixed_fail_closed(
