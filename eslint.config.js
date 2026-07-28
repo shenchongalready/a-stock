@@ -125,22 +125,25 @@ const localRules = {
   },
 };
 
+export const GLOBAL_IGNORES = Object.freeze([
+  "dist/**",
+  "build/**",
+  "node_modules/**",
+  "coverage/**",
+  "playwright-report/**",
+  "test-results/**",
+  "e2e/**/*-snapshots/**",
+  "screenshots/**", // 验收证据夹(截图 + 探针脚本工件),非源码
+  "design/reference/**", // 冻结外部设计参考，不属于应用源码。
+  "*.config.js",
+  // F5:vite 加载 TS 配置的瞬态产物(vite.config.ts.timestamp-*.mjs),并行 vite 进程
+  // 生成又即删,ESLint glob 吃进后读 ENOENT 直接崩——恒 ignore,不进 lint 面。
+  "**/*.timestamp-*.mjs",
+]);
+
 export default [
   {
-    ignores: [
-      "dist/**",
-      "build/**",
-      "node_modules/**",
-      "coverage/**",
-      "playwright-report/**",
-      "test-results/**",
-      "e2e/**/*-snapshots/**",
-      "screenshots/**", // 验收证据夹(截图 + 探针脚本工件),非源码
-      "*.config.js",
-      // F5:vite 加载 TS 配置的瞬态产物(vite.config.ts.timestamp-*.mjs),并行 vite 进程
-      // 生成又即删,ESLint glob 吃进后读 ENOENT 直接崩——恒 ignore,不进 lint 面。
-      "**/*.timestamp-*.mjs",
-    ],
+    ignores: GLOBAL_IGNORES,
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

@@ -1,5 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { writeFileSync } from "node:fs";
 import type { z } from "zod";
 // fixtures
 import * as fx from "./fixtures";
@@ -36,7 +35,7 @@ import { asyncTaskConflictResponseSchema, asyncTaskDispatchSchema, asyncTaskStat
 /**
  * FE-QA-AUDIT-TESTHONESTY ①:MSW fixture ↔ zod schema 全量对账(治五假绿同源)。
  * mode: whole = hook 用 parseOr/parseStrict(整体过);list = hook 用 unwrapList(逐项过·记 skip)。
- * 输出对账表 JSON 到 screenshots/fe-qa-audit-testhonesty/(证据),断言不设卡(审计车出发现不拦 gate)。
+ * 只输出安全汇总计数；完整 fixture、正文和解析详情不落盘。
  */
 type Case = { endpoint: string; fixture: string; schema: z.ZodTypeAny; data: unknown; mode: "whole" | "list" };
 
@@ -156,7 +155,7 @@ function pickList(data: unknown): unknown[] | null {
   return null;
 }
 
-describe("审计①:MSW fixture ↔ zod 全量对账(输出对账表·不拦 gate)", () => {
+describe("审计①:MSW fixture ↔ zod 全量对账(安全汇总·零仓内写入)", () => {
   it("reconcile all", () => {
     const rows: Array<Record<string, unknown>> = [];
     for (const c of CASES) {
@@ -183,7 +182,6 @@ describe("审计①:MSW fixture ↔ zod 全量对账(输出对账表·不拦 gat
     }
     const fails = rows.filter((r) => !r.ok);
     console.log(`对账 ${rows.length} 对:PASS ${rows.length - fails.length} / FAIL ${fails.length}`);
-    writeFileSync("screenshots/fe-qa-audit-testhonesty/msw-schema-reconcile.json", JSON.stringify({ total: rows.length, fails: fails.length, rows }, null, 2));
     // 补审②固化:对账全绿后转真守卫——任何 fixture↔schema 漂移(整体 parse 失败或 list 逐项 skip)即红。
     expect(fails).toEqual([]);
   });

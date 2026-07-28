@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { Buffer } from "node:buffer";
 import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { TextDecoder } from "node:util";
 import { fileURLToPath } from "node:url";
 
 export const EXPECTED_MANIFEST_SHA256 =
   "d337367bd68b735d042bb2a8d665a285095733a5a3c31d0e44e91301efaa7c0d";
 const EXPECTED_MANIFEST_OBJECT_ID = "6962413c41fca3650570eb0284c514c612d379b7";
+export const IMPORT_BASELINE_SHA = "066d29cd27ee4ae2ec6489469b6a1bf5da343513";
+const EXPECTED_IMPORT_BASELINE_TREE = "fe4a4ebd330e8f12525a539d170396b2e91fd203";
 const EXPECTED_SOURCE_SHA = "58aaafca6c33b667b2fd2c4e2e187a33e7b634e6";
 const EXPECTED_SOURCE_ENTRIES = 765;
 const EXPECTED_VISUAL_GOLDENS = 163;
@@ -15,6 +19,26 @@ const EXPECTED_NPM_VERSION = "11.16.0";
 const EXPECTED_DESIGN_REFERENCES = Object.freeze(
   ["design/reference/support.js", "design/reference/投研终端-重构.dc.html"],
 );
+const SAFE_NON_SECRET_PATHS = Object.freeze(["src/styles/tokens.css"]);
+const PRODUCTION_CONTROL_EXCEPTIONS = Object.freeze([]);
+const PRODUCTION_CONTROL_RULES = Object.freeze([
+  ["container registry write", /\bdocker\s+(?:(?:--config(?:=|\s+)\S+)\s+)*(?:image\s+)?(?:login|push)\b/iu],
+  ["container registry write", /\bdocker\s+buildx\s+build\b[^\r\n]*\s--push(?:=(?:true|1))?(?:\s|$)/iu],
+  ["remote shell or copy", /\b(?:ssh|scp|rsync)\s+[^\r\n]+/iu],
+  ["remote shell or copy", /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*["'](?:ssh|scp|rsync)["']/u],
+  ["cluster control", /\bkubectl\s+[^\r\n]+/iu],
+  ["cluster control", /\b(?:execFile|spawn)(?:Sync)?\s*\(\s*["']kubectl["']/u],
+  ["production compose", /\bdocker(?:-|\s+)compose\b[^\r\n]*(?:prod|production)[^\r\n]*\b(?:up|down|restart|pull|push)\b/iu],
+  ["package or release publish", /\b(?:npm|pnpm|yarn|gh|gitea)\s+[^\r\n]*\b(?:publish|release)\b/iu],
+  ["repository remote write", /\bgit\s+[^\r\n]*\bpush\b/iu],
+  ["release control", /(?:^|[\n\r;&|])\s*(?:deploy|release|rollback|cutover|switch[-_]?traffic)\s+[^\r\n]+/iu],
+  ["release control", /\b(?:exec|execFile|spawn)(?:Sync)?\s*\(\s*["'][^"']*\b(?:deploy|release|rollback|cutover|switch[-_]?traffic)\s+/iu],
+  ["cross-repository write", /\b(?:cp|mv)\s+[^\r\n]*(?:\.\.\/|\/(?:opt|srv|var\/www)\/)/iu],
+]);
+const NODE_CALL_PATTERN =
+  /\b(exec(?:File)?(?:Sync)?|spawn(?:Sync)?)\s*\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)\s*(?:,\s*\[([\s\S]*?)\])?/gu;
+const STRING_LITERAL_PATTERN = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)$/u;
+const PROD_TOKEN = /(?:^|[._/-])prod(?:uction)?(?:[._/-]|$)/iu;
 export const APPROVED_GOVERNANCE_PATHS = Object.freeze([
   ".gitea/issue_template/bug.md",
   ".gitea/issue_template/feature.md",
@@ -32,6 +56,14 @@ export const APPROVED_GOVERNANCE_PATHS = Object.freeze([
   "docs/ROADMAP.md",
   "scripts/check_repository_policy.mjs",
   "scripts/check_repository_policy.test.mjs",
+]);
+const APPROVED_EVOLUTION_ROOTS = Object.freeze([
+  "contracts/backend/",
+  "docs/",
+  "e2e/",
+  "public/",
+  "scripts/",
+  "src/",
 ]);
 
 const ROLE_FILES = Object.freeze({
@@ -77,6 +109,292 @@ function hasControl(value, allowTextWhitespace = false) {
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
+function isProductionControlPath(filePath) {
+  return filePath === "Makefile"
+    || filePath.startsWith("scripts/")
+    || filePath.startsWith(".gitea/workflows/");
+}
+export function decodePolicyText(filePath, bytes) {
+  invariant(bytes instanceof Uint8Array, `current file content unreadable: ${filePath}`);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`repository policy: non-UTF-8 current file: ${filePath}`);
+  }
+}
+function readCurrentFile(root, filePath) {
+  try {
+    return readFileSync(path.join(root, filePath));
+  } catch {
+    throw new Error(`repository policy: current file read failed: ${filePath}`);
+  }
+}
+function validateProductionControlContent(filePath, content) {
+  invariant(typeof content === "string", `current file content unreadable: ${filePath}`);
+  invariant(!hasControl(content, true), `control character in production control file: ${filePath}`);
+  if (PRODUCTION_CONTROL_EXCEPTIONS.includes(filePath)) return;
+  for (const [label, pattern] of PRODUCTION_CONTROL_RULES) {
+    invariant(!pattern.test(content), `production control forbidden (${label}): ${filePath}`);
+  }
+  for (const command of extractLiteralCommands(content)) {
+    const label = classifyProductionCommand(command);
+    invariant(!label, `production control forbidden (${label}): ${filePath}`);
+  }
+  for (const command of extractShellCommands(filePath, content)) {
+    const label = classifyProductionCommand(command);
+    invariant(!label, `production control forbidden (${label}): ${filePath}`);
+  }
+}
+function decodeLiteral(literal) {
+  const body = literal.slice(1, -1);
+  if (literal.startsWith("`") && body.includes("${")) return null;
+  return body.replace(/\\(["'`\\])/gu, "$1");
+}
+function splitArguments(text) {
+  if (typeof text !== "string") return null;
+  const result = [];
+  let start = 0;
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  for (let index = 0; index <= text.length; index += 1) {
+    const character = text[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === quote) quote = null;
+      continue;
+    }
+    if (["\"", "'", "`"].includes(character)) quote = character;
+    else if (["(", "{", "["].includes(character)) depth += 1;
+    else if ([")", "}", "]"].includes(character)) depth -= 1;
+    else if ((character === "," && depth === 0) || index === text.length) {
+      result.push(text.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  return result.filter(Boolean);
+}
+function outerClosingParen(expression) {
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  for (let index = 0; index < expression.length; index += 1) {
+    const character = expression[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === quote) quote = null;
+      continue;
+    }
+    if (["\"", "'", "`"].includes(character)) quote = character;
+    else if (character === "(") depth += 1;
+    else if (character === ")" && (depth -= 1) === 0) return index;
+  }
+  return -1;
+}
+function stripBalancedOuterParens(expression) {
+  let result = expression.trim();
+  while (result.startsWith("(") && outerClosingParen(result) === result.length - 1) {
+    result = result.slice(1, -1).trim();
+  }
+  return result;
+}
+function parseDynamicConcatenation(argument) {
+  const expression = stripBalancedOuterParens(argument);
+  const match = /^("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\+\s*[\s\S]+\s*$/u.exec(expression);
+  if (!match) return null;
+  const prefix = decodeLiteral(match[1]);
+  return prefix === null ? null : normalizeDynamicArgument(prefix);
+}
+function parseArgumentArray(text) {
+  const argumentsList = splitArguments(text);
+  if (!argumentsList) return null;
+  return argumentsList.flatMap((argument) => {
+    if (!STRING_LITERAL_PATTERN.test(argument)) {
+      return parseDynamicConcatenation(argument) ?? [null];
+    }
+    const decoded = decodeLiteral(argument);
+    return decoded === null ? normalizeDynamicArgument(argument.slice(1, -1)) : [decoded];
+  });
+}
+function extractLiteralCommands(content) {
+  return [...content.matchAll(NODE_CALL_PATTERN)].flatMap((match) => {
+    const executable = decodeLiteral(match[2]);
+    if (!executable) return [];
+    if (match[1] === "exec" || match[1] === "execSync") {
+      return [executable.trim().split(/\s+/u)];
+    }
+    const args = parseArgumentArray(match[3]);
+    return args ? [[executable, ...args]] : [];
+  });
+}
+function normalizeDynamicArgument(text) {
+  const inline = /^(-f|--file|--profile|--push)=/iu.exec(text);
+  return inline ? [inline[1], null] : [null];
+}
+function pushShellToken(tokens, text, dynamic) {
+  if (!text && !dynamic) return;
+  if (dynamic) {
+    tokens.push(...normalizeDynamicArgument(text));
+    return;
+  }
+  tokens.push(text);
+}
+function parseShellLine(line) {
+  const commands = [];
+  let tokens = [];
+  let text = "";
+  let quote = null;
+  let escaped = false;
+  let dynamic = false;
+  const finishToken = () => {
+    pushShellToken(tokens, text, dynamic);
+    text = "";
+    dynamic = false;
+  };
+  const finishCommand = () => {
+    finishToken();
+    if (tokens.length) commands.push(tokens);
+    tokens = [];
+  };
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (escaped) {
+      text += character;
+      escaped = false;
+      continue;
+    }
+    if (character === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (character === quote) quote = null;
+      else {
+        text += character;
+        if (character === "$" || quote === "`") dynamic = true;
+      }
+      continue;
+    }
+    if (["\"", "'", "`"].includes(character)) {
+      quote = character;
+      if (character === "`") dynamic = true;
+    } else if (/\s/u.test(character)) {
+      finishToken();
+    } else if ([";", "&", "|"].includes(character)) {
+      finishCommand();
+    } else if (character === "#" && !text) {
+      break;
+    } else {
+      text += character;
+      if (character === "$") dynamic = true;
+    }
+  }
+  finishCommand();
+  return commands;
+}
+function extractShellCommands(filePath, content) {
+  const isMakefile = filePath === "Makefile";
+  const isWorkflow = filePath.startsWith(".gitea/workflows/") && /\.ya?ml$/iu.test(filePath);
+  const isShell = /\.(?:ba|z|k)?sh$/iu.test(filePath) || /^#![^\r\n]*\bsh\b/u.test(content);
+  if (!isMakefile && !isWorkflow && !isShell) return [];
+  return content.split(/\r?\n/u).flatMap((sourceLine) => {
+    if (isMakefile && !sourceLine.startsWith("\t")) return [];
+    let line = sourceLine.trim().replace(/^[@+-]\s*/u, "");
+    if (isWorkflow) line = line.replace(/^(?:-\s*)?(?:run|script)\s*:\s*/iu, "");
+    if (!line || ["|", ">", "|-", ">-"].includes(line)) return [];
+    return parseShellLine(line);
+  });
+}
+function commandName(value) {
+  return typeof value === "string" ? path.posix.basename(value).toLowerCase() : "";
+}
+function dockerOperation(args) {
+  let index = 0;
+  while (typeof args[index] === "string" && args[index].startsWith("-")) {
+    const option = args[index];
+    index += 1;
+    if (["--config", "--context", "--host", "-H"].includes(option)) index += 1;
+  }
+  return args.slice(index);
+}
+function productionCompose(args) {
+  const action = args.some((value) =>
+    typeof value === "string"
+    && ["up", "down", "restart", "pull", "push"].includes(value.toLowerCase()));
+  if (!action) return false;
+  return args.some((value, index) => {
+    if (typeof value !== "string") return false;
+    if (["-f", "--file", "--profile"].includes(value.toLowerCase())) {
+      const target = args[index + 1];
+      return target === null || (typeof target === "string" && PROD_TOKEN.test(target));
+    }
+    const inline = /^(?:-f|--file|--profile)=(.*)$/iu.exec(value);
+    return inline ? PROD_TOKEN.test(inline[1]) : false;
+  });
+}
+function gitOperation(args) {
+  let index = 0;
+  while (typeof args[index] === "string" && args[index].startsWith("-")) {
+    const option = args[index];
+    index += 1;
+    if (["-C", "-c", "--config-env", "--git-dir", "--work-tree"].includes(option)) index += 1;
+  }
+  return typeof args[index] === "string" ? args[index].toLowerCase() : null;
+}
+function unsafeCopy(args) {
+  const operands = args.filter((value) => typeof value !== "string" || !value.startsWith("-"));
+  if (operands.length < 2) return false;
+  return operands.some((value) => {
+    if (typeof value !== "string" || !value) return true;
+    const normalized = path.posix.normalize(value);
+    return path.posix.isAbsolute(value)
+      || normalized === ".."
+      || normalized.startsWith("../")
+      || normalized !== value;
+  });
+}
+function classifyProductionCommand(tokens) {
+  if (!tokens.length) return null;
+  let executable = commandName(tokens[0]);
+  let args = tokens.slice(1);
+  if (executable === "sudo") {
+    executable = commandName(args[0] ?? "");
+    args = args.slice(1);
+  }
+  if (["ssh", "scp", "rsync"].includes(executable)) return "remote shell or copy";
+  if (executable === "kubectl") return "cluster control";
+  if (executable === "git" && gitOperation(args) === "push") return "repository remote write";
+  if (["npm", "pnpm", "yarn", "gh", "gitea"].includes(executable)
+    && args.some((value) =>
+      typeof value === "string" && ["publish", "release"].includes(value.toLowerCase()))) {
+    return "package or release publish";
+  }
+  if (["cp", "mv"].includes(executable) && unsafeCopy(args)) {
+    return "cross-repository write";
+  }
+  if (["deploy", "release", "rollback", "cutover", "switch-traffic", "switch_traffic"].includes(executable)) {
+    return "release control";
+  }
+  if (executable === "docker-compose") {
+    return productionCompose(args) ? "production compose" : null;
+  }
+  if (executable !== "docker") return null;
+  const operation = dockerOperation(args);
+  if (["login", "push"].includes(operation[0]?.toLowerCase())) return "container registry write";
+  if (operation[0]?.toLowerCase() === "image" && operation[1]?.toLowerCase() === "push") {
+    return "container registry write";
+  }
+  if (operation[0]?.toLowerCase() === "buildx"
+    && operation[1]?.toLowerCase() === "build"
+    && operation.some((value) => typeof value === "string" && /^--push(?:=|$)/u.test(value))) {
+    return "container registry write";
+  }
+  return operation[0]?.toLowerCase() === "compose" && productionCompose(operation.slice(1))
+    ? "production compose"
+    : null;
+}
 function git(root, args, encoding = "utf8") {
   try {
     return execFileSync("git", args, { cwd: root, encoding });
@@ -84,6 +402,76 @@ function git(root, args, encoding = "utf8") {
     const detail = error instanceof Error ? error.message.split("\n")[0] : "unknown";
     throw new Error(`repository policy: Git query failed (${args.join(" ")}): ${detail}`);
   }
+}
+function gitWithInput(root, args, input) {
+  try {
+    return execFileSync("git", args, {
+      cwd: root,
+      encoding: "buffer",
+      input,
+      maxBuffer: 256 * 1024 * 1024,
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.split("\n")[0] : "unknown";
+    throw new Error(`repository policy: Git query failed (${args.join(" ")}): ${detail}`);
+  }
+}
+function parseBaselineTree(root) {
+  const output = git(
+    root,
+    ["ls-tree", "-r", "-l", "-z", "--full-tree", IMPORT_BASELINE_SHA],
+    "buffer",
+  ).toString("utf8");
+  return output.split("\0").filter(Boolean).map((record) => {
+    const match = /^(\d{6}) (blob|tree) ([0-9a-f]{40}) +(\d+|-)\t([\s\S]+)$/u.exec(record);
+    invariant(match, "unexpected baseline ls-tree output");
+    return {
+      path: match[5],
+      kind: match[2],
+      mode: match[1],
+      object_id: match[3],
+      size: match[4] === "-" ? null : Number(match[4]),
+    };
+  });
+}
+function hydrateBaselineBlobs(root, records) {
+  const blobs = records.filter(({ kind }) => kind === "blob");
+  const output = gitWithInput(
+    root,
+    ["cat-file", "--batch"],
+    Buffer.from(`${blobs.map(({ object_id }) => object_id).join("\n")}\n`),
+  );
+  let offset = 0;
+  return blobs.map((record) => {
+    const lineEnd = output.indexOf(10, offset);
+    invariant(lineEnd >= 0, "baseline blob header missing");
+    const header = output.subarray(offset, lineEnd).toString("utf8");
+    const match = /^([0-9a-f]{40}) blob (\d+)$/u.exec(header);
+    invariant(match, `baseline blob header invalid: ${record.path}`);
+    const size = Number(match[2]);
+    const start = lineEnd + 1;
+    const end = start + size;
+    invariant(end < output.length && output[end] === 10, `baseline blob truncated: ${record.path}`);
+    offset = end + 1;
+    return {
+      ...record,
+      blob_object_id: match[1],
+      blob_size: size,
+      sha256: sha256(output.subarray(start, end)),
+    };
+  });
+}
+function collectImportBaseline(root) {
+  git(root, ["cat-file", "-e", `${IMPORT_BASELINE_SHA}^{commit}`]);
+  const treeId = git(root, ["rev-parse", `${IMPORT_BASELINE_SHA}^{tree}`]).trim();
+  const mergeBase = git(root, ["merge-base", IMPORT_BASELINE_SHA, "HEAD"]).trim();
+  return {
+    sha: IMPORT_BASELINE_SHA,
+    exists: true,
+    is_ancestor: mergeBase === IMPORT_BASELINE_SHA,
+    tree_id: treeId,
+    files: hydrateBaselineBlobs(root, parseBaselineTree(root)),
+  };
 }
 function parseIndex(root) {
   const output = git(root, ["ls-files", "-z", "--stage"], "buffer").toString("utf8");
@@ -101,8 +489,10 @@ function fileRecord(root, filePath, index) {
   const stat = lstatSync(absolute);
   if (stat.isSymbolicLink()) return { path: filePath, kind: "symlink" };
   invariant(stat.isFile(), `unsupported filesystem entry: ${filePath}`);
-  const bytes = readFileSync(absolute);
+  const bytes = readCurrentFile(root, filePath);
   const gitEntry = index.get(filePath);
+  const needsText = APPROVED_GOVERNANCE_PATHS.includes(filePath)
+    || isProductionControlPath(filePath);
   return {
     path: filePath,
     kind: "file",
@@ -110,7 +500,7 @@ function fileRecord(root, filePath, index) {
     object_id: gitEntry?.object_id ?? null,
     size: bytes.length,
     sha256: sha256(bytes),
-    content: APPROVED_GOVERNANCE_PATHS.includes(filePath) ? bytes.toString("utf8") : null,
+    content: needsText ? decodePolicyText(filePath, bytes) : null,
   };
 }
 export function collectRepositorySnapshot(root) {
@@ -128,6 +518,7 @@ export function collectRepositorySnapshot(root) {
     worktree_clean: git(root, ["status", "--porcelain=v1"]).trim() === "",
     manifest_sha256: sha256(manifestBytes),
     manifest: JSON.parse(manifestBytes.toString("utf8")),
+    import_baseline: collectImportBaseline(root),
     files: [...new Set(listed)].sort().map((filePath) => fileRecord(root, filePath, index)),
   };
 }
@@ -159,7 +550,10 @@ function validatePath(filePath) {
   const secretLike =
     (base.startsWith(".env") && base !== ".env.example") ||
     /\.(pem|key|p12|pfx|jks|keystore)$/u.test(base) ||
-    /^(id_rsa|id_ed25519|credentials?|secrets?|tokens?)$/u.test(base);
+    (
+      !SAFE_NON_SECRET_PATHS.includes(lower) &&
+      /(?:^|[._-])(?:credentials?|passwords?|private[._-]?keys?|secrets?|tokens?|access[._-]?tokens?|id_rsa|id_ed25519)(?:[._-]|$)/u.test(base)
+    );
   invariant(!secretLike, `secret-like file forbidden: ${filePath}`);
   for (const identity of PROHIBITED_IDENTITIES) {
     invariant(!lower.includes(identity.toLowerCase()), `provider-specific path forbidden: ${filePath}`);
@@ -284,8 +678,15 @@ function validateManifest(snapshot, fileMap) {
   invariant(manifest.business_freeze_sha === manifest.expected_business_freeze_sha, "business freeze identity drift");
   invariant(manifest.config_sha256 === manifest.expected_config_sha256, "split config identity drift");
   const manifestFile = fileMap.get("SOURCE-MANIFEST.json");
+  invariant(manifestFile?.kind === "file", "SOURCE-MANIFEST.json missing");
   invariant(manifestFile?.object_id === EXPECTED_MANIFEST_OBJECT_ID, "manifest Git object drift");
 
+  const baseline = snapshot.import_baseline;
+  invariant(baseline?.sha === IMPORT_BASELINE_SHA, "import baseline SHA drift");
+  invariant(baseline.exists === true, "import baseline missing");
+  invariant(baseline.is_ancestor === true, "import baseline is not an ancestor");
+  invariant(baseline.tree_id === EXPECTED_IMPORT_BASELINE_TREE, "import baseline tree drift");
+  const baselineFiles = new Map(baseline.files.map((file) => [file.path, file]));
   const targets = new Set();
   const sources = new Set();
   for (const entry of manifest.entries) {
@@ -294,18 +695,29 @@ function validateManifest(snapshot, fileMap) {
     invariant(!sources.has(entry.source_path), `duplicate manifest source: ${entry.source_path}`);
     targets.add(entry.target_path);
     sources.add(entry.source_path);
-    const actual = fileMap.get(entry.target_path);
-    invariant(actual?.kind === "file", `manifest source missing: ${entry.target_path}`);
-    if (entry.target_path !== "AGENTS.md") {
-      invariant(actual.mode === entry.mode, `source mode drift: ${entry.target_path}`);
-      invariant(actual.size === entry.size, `source size drift: ${entry.target_path}`);
-      invariant(actual.sha256 === entry.sha256, `source content drift: ${entry.target_path}`);
-      invariant(actual.object_id === entry.object_id, `source Git object drift: ${entry.target_path}`);
-    } else {
-      invariant(actual.mode === "100644", "AGENTS.md mode drift");
-    }
+    const imported = baselineFiles.get(entry.target_path);
+    invariant(imported?.kind === "blob", `import baseline source missing: ${entry.target_path}`);
+    invariant(imported.mode === entry.mode, `import baseline mode drift: ${entry.target_path}`);
+    invariant(imported.object_id === entry.object_id, `import baseline tree object drift: ${entry.target_path}`);
+    invariant(imported.blob_object_id === entry.object_id, `import baseline blob object drift: ${entry.target_path}`);
+    invariant(imported.size === entry.size, `import baseline size drift: ${entry.target_path}`);
+    invariant(imported.blob_size === entry.size, `import baseline blob size drift: ${entry.target_path}`);
+    invariant(imported.sha256 === entry.sha256, `import baseline content hash drift: ${entry.target_path}`);
   }
   return targets;
+}
+function isApprovedCurrentPath(filePath, targets) {
+  return filePath === "SOURCE-MANIFEST.json"
+    || targets.has(filePath)
+    || APPROVED_GOVERNANCE_PATHS.includes(filePath)
+    || APPROVED_EVOLUTION_ROOTS.some((root) => filePath.startsWith(root));
+}
+function validateProductionControls(fileMap) {
+  for (const [filePath, file] of fileMap) {
+    if (isProductionControlPath(filePath)) {
+      validateProductionControlContent(filePath, file.content);
+    }
+  }
 }
 export function validateRepositorySnapshot(snapshot, options = { allow_detached_head: false }) {
   invariant(snapshot.git_ok === true, "Git query did not complete");
@@ -318,9 +730,10 @@ export function validateRepositorySnapshot(snapshot, options = { allow_detached_
     invariant(file.kind !== "symlink", `symlink forbidden: ${file.path}`);
     fileMap.set(file.path, file);
   }
+  validateProductionControls(fileMap);
   const targets = validateManifest(snapshot, fileMap);
-  const allowed = new Set(["SOURCE-MANIFEST.json", ...targets, ...APPROVED_GOVERNANCE_PATHS]);
-  for (const filePath of fileMap.keys()) invariant(allowed.has(filePath), `unapproved repository file: ${filePath}`);
+  for (const filePath of fileMap.keys())
+    invariant(isApprovedCurrentPath(filePath, targets), `unapproved repository file: ${filePath}`);
   validateGovernance(fileMap);
   validateMakefileContract(fileMap.get("Makefile").content);
 
@@ -337,7 +750,8 @@ export function validateRepositorySnapshot(snapshot, options = { allow_detached_
     invariant(snapshot.files.some(({ path: filePath }) => filePath.startsWith(root)), `root layout missing: ${root}`);
   }
   return {
-    source_entries: EXPECTED_SOURCE_ENTRIES,
+    import_baseline_entries: EXPECTED_SOURCE_ENTRIES,
+    current_files: snapshot.files.length,
     visual_goldens: goldenCount,
     design_references: references.length,
     governance_files: APPROVED_GOVERNANCE_PATHS.length,
@@ -351,6 +765,8 @@ if (isMain) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const result = checkRepositoryPolicy(root, parsePolicyArgs(process.argv.slice(2)));
   process.stdout.write(
-    `repository policy PASS source_entries=${result.source_entries} visual_goldens=${result.visual_goldens} design_references=${result.design_references} governance_files=${result.governance_files}\n`,
+    `repository policy PASS import_baseline_entries=${result.import_baseline_entries} `
+    + `current_files=${result.current_files} visual_goldens=${result.visual_goldens} `
+    + `design_references=${result.design_references} governance_files=${result.governance_files}\n`,
   );
 }

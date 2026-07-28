@@ -54,7 +54,7 @@ const API_METHODS: Record<string, ApiMethod | undefined> = {
   patch: "PATCH",
   del: "DELETE",
 };
-const DIRECT_TRANSPORT_OWNER = "web/src/api/client.ts";
+const DIRECT_TRANSPORT_OWNER = "src/api/client.ts";
 
 export function normalizeRoutePath(rawPath: string): string {
   const queryless = rawPath.split("?", 1)[0] || "/";
@@ -89,7 +89,7 @@ function collectProductionFiles(root: string): string[] {
 }
 
 export function readProductionSources(repoRoot: string): AuditSource[] {
-  const sourceRoot = resolve(repoRoot, "web/src");
+  const sourceRoot = resolve(repoRoot, "src");
   return collectProductionFiles(sourceRoot).map((file) => ({
     path: relative(repoRoot, file).split(sep).join("/"),
     text: readFileSync(file, "utf8"),
@@ -132,7 +132,7 @@ function allowanceMatches(callPath: string | undefined, allowancePath: string): 
 
 function validDynamicAllowance(item: DynamicRouteAllowance): boolean {
   return item.reason.trim().length > 0
-    && item.sourceOwner.startsWith("web/src/")
+    && item.sourceOwner.startsWith("src/")
     && item.sourceOwner.includes("#")
     && typeof item.expression === "string"
     && item.expression.trim().length > 0
@@ -141,7 +141,7 @@ function validDynamicAllowance(item: DynamicRouteAllowance): boolean {
 
 function validTransportAllowance(item: TransportAllowance): boolean {
   return item.reason.trim().length > 0
-    && item.sourceOwner.startsWith("web/src/")
+    && item.sourceOwner.startsWith("src/")
     && item.sourceOwner.includes("#")
     && item.expression.trim().length > 0;
 }

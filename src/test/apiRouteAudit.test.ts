@@ -15,7 +15,7 @@ import {
 } from "./apiRouteAudit";
 import { ROUTE_AUDIT_DYNAMIC_ALLOWLIST, ROUTE_AUDIT_TRANSPORT_ALLOWLIST } from "./apiRouteAuditAllowlist";
 
-const SOURCE = "web/src/api/hooks/example.ts";
+const SOURCE = "src/api/hooks/example.ts";
 const ROUTE_AUDIT_WARMUP_RUNS = 1;
 const ROUTE_AUDIT_MEASURED_RUNS = 5;
 const ROUTE_AUDIT_CPU_BUDGET_MS = 1_000;
@@ -115,7 +115,7 @@ describe("生产 API route AST 守卫", () => {
   it("宽 MSW handler 不会掩盖错误生产 route", () => {
     const sources: AuditSource[] = [
       { path: SOURCE, text: 'export function load() { api.get("/ghost"); }' },
-      { path: "web/src/api/msw/handlers.ts", text: 'http.all("*", () => HttpResponse.json({}));' },
+      { path: "src/api/msw/handlers.ts", text: 'http.all("*", () => HttpResponse.json({}));' },
     ];
     const result = auditRouteSources(sources, [{ method: "GET", path: "/news" }]);
     expect(result.apiCallCount).toBe(1);
@@ -224,7 +224,7 @@ describe("生产 API route AST 守卫", () => {
 
   it("client.ts 外的 fetch/XMLHttpRequest/axios 与生产反向 import 全部失败", () => {
     const sources: AuditSource[] = [
-      { path: "web/src/api/client.ts", text: 'export function request() { return fetch("/api/news"); }' },
+      { path: "src/api/client.ts", text: 'export function request() { return fetch("/api/news"); }' },
       {
         path: SOURCE,
         text: `
@@ -319,9 +319,30 @@ describe("生产 API route AST 守卫", () => {
     expect(report).not.toContain(process.cwd());
   });
 
+  it("独立仓缺 manifest、错误 root 与旧 owner 全部 fail closed", () => {
+    expect(() => readRouteManifest(resolve(process.cwd(), "contracts/backend/missing.json"))).toThrow();
+    expect(() => readProductionSources(resolve(process.cwd(), "src"))).toThrow();
+    const legacyAllowance: DynamicRouteAllowance = {
+      method: "POST",
+      path: "/reports/premarket/generate/async",
+      sourceOwner: "web/src/api/hooks/example.ts#load",
+      expression: "endpoint",
+      reason: "旧单仓 owner 不得继续放行",
+    };
+    const result = audit(
+      "export function load(endpoint: string) { return api.post(endpoint, {}); }",
+      [{ method: "POST", path: "/reports/premarket/generate/async" }],
+      [legacyAllowance],
+    );
+    expect(result.findings.map((item) => item.message)).toEqual([
+      expect.stringContaining("未登记有限 allowlist"),
+      expect.stringContaining("非法 allowlist"),
+    ]);
+  });
+
   it("[route-audit-budget] 扫描真实生产调用并只读对拍 manifest", () => {
-    const repoRoot = resolve(process.cwd(), "..");
-    const routes = readRouteManifest(resolve(repoRoot, "contracts/api-route-manifest.json"));
+    const repoRoot = resolve(process.cwd());
+    const routes = readRouteManifest(resolve(repoRoot, "contracts/backend/api-route-manifest.json"));
     const sources = readProductionSources(repoRoot);
     if (process.env.ASTOCK_ROUTE_AUDIT_BUDGET !== "1") {
       const sample = measureRouteAudit(sources, routes);

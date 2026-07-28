@@ -4,8 +4,11 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import eslintConfig, { GLOBAL_IGNORES } from "../eslint.config.js";
 import {
   collectRepositorySnapshot,
+  decodePolicyText,
+  IMPORT_BASELINE_SHA,
   parsePolicyArgs,
   validateMakefileContract,
   validateRepositorySnapshot,
@@ -20,6 +23,26 @@ const BASE = {
   head_is_commit: true,
   worktree_clean: true,
 };
+const EXPECTED_RESULT = {
+  import_baseline_entries: 765,
+  current_files: BASE.files.length,
+  visual_goldens: 163,
+  design_references: 2,
+  governance_files: 16,
+};
+const APPROVED_GLOBAL_IGNORES = Object.freeze([
+  "dist/**",
+  "build/**",
+  "node_modules/**",
+  "coverage/**",
+  "playwright-report/**",
+  "test-results/**",
+  "e2e/**/*-snapshots/**",
+  "screenshots/**",
+  "design/reference/**",
+  "*.config.js",
+  "**/*.timestamp-*.mjs",
+]);
 
 function clone() {
   return JSON.parse(JSON.stringify(BASE));
@@ -31,6 +54,12 @@ function findFile(snapshot, filePath) {
   return file;
 }
 
+function findBaselineFile(snapshot, filePath) {
+  const file = snapshot.import_baseline.files.find(({ path: candidate }) => candidate === filePath);
+  assert.ok(file, `baseline fixture missing ${filePath}`);
+  return file;
+}
+
 function addFile(snapshot, filePath, content = "fixture") {
   snapshot.files.push({
     path: filePath,
@@ -39,7 +68,7 @@ function addFile(snapshot, filePath, content = "fixture") {
     object_id: null,
     size: Buffer.byteLength(content),
     sha256: createHash("sha256").update(content).digest("hex"),
-    content: null,
+    content,
   });
 }
 
@@ -51,19 +80,46 @@ function expectFailure(name, mutate, message) {
   });
 }
 
-test("当前独立仓满足完整 repository policy", () => {
-  assert.deepEqual(validateRepositorySnapshot(clone()), {
-    source_entries: 765,
-    visual_goldens: 163,
-    design_references: 2,
-    governance_files: 16,
+function validateGlobalIgnores(ignores) {
+  assert.deepEqual(
+    [...ignores],
+    [...APPROVED_GLOBAL_IGNORES],
+    "ESLint ignore 必须等于完整精确批准集合",
+  );
+}
+
+test("ESLint 只精确排除冻结设计参考", () => {
+  const configured = eslintConfig.find((entry) => Array.isArray(entry.ignores))?.ignores;
+  assert.equal(configured, GLOBAL_IGNORES);
+  assert.doesNotThrow(() => validateGlobalIgnores(GLOBAL_IGNORES));
+});
+
+for (const [name, ignores] of [
+  ["缺失精确排除", GLOBAL_IGNORES.filter((pattern) => pattern !== "design/reference/**")],
+  ...[
+    "**/*",
+    "src/**/*",
+    "scripts/**/*",
+    "**/*.js",
+    "**/*.mjs",
+    "design/**",
+    "**/design/**",
+  ].map((pattern) => [`新增 ${pattern}`, [...GLOBAL_IGNORES, pattern]]),
+]) {
+  test(`ESLint ${name}时 fail closed`, () => {
+    assert.throws(() => validateGlobalIgnores(ignores), /完整精确批准集合/u);
   });
+}
+
+test("当前独立仓满足完整 repository policy", () => {
+  assert.equal(BASE.import_baseline.sha, IMPORT_BASELINE_SHA);
+  assert.deepEqual(validateRepositorySnapshot(clone()), EXPECTED_RESULT);
 });
 
 test("受控 architecture 任务分支通过", () => {
   const snapshot = clone();
   snapshot.branch = "architecture/workbench";
-  assert.equal(validateRepositorySnapshot(snapshot).source_entries, 765);
+  assert.equal(validateRepositorySnapshot(snapshot).import_baseline_entries, 765);
 });
 
 expectFailure(
@@ -127,7 +183,7 @@ test("显式只读模式接受 clean exact-SHA detached HEAD", () => {
   const snapshot = clone();
   snapshot.branch = "";
   assert.equal(
-    validateRepositorySnapshot(snapshot, { allow_detached_head: true }).source_entries,
+    validateRepositorySnapshot(snapshot, { allow_detached_head: true }).import_baseline_entries,
     765,
   );
 });
@@ -224,37 +280,55 @@ expectFailure(
   /duplicate manifest source/u,
 );
 
-expectFailure(
-  "拒绝非批准来源内容漂移",
-  (snapshot) => {
-    findFile(snapshot, "src/main.tsx").sha256 = "0".repeat(64);
-  },
-  /source content drift/u,
-);
+test("当前批准 route 测试内容演进不改写导入来源证明", () => {
+  const snapshot = clone();
+  const current = findFile(snapshot, "src/test/apiRouteAudit.test.ts");
+  current.size += 17;
+  current.sha256 = "1".repeat(64);
+  current.object_id = "2".repeat(40);
+  assert.deepEqual(validateRepositorySnapshot(snapshot), EXPECTED_RESULT);
+});
+
+test("当前新增安全 src 测试 fixture 可通过路径边界", () => {
+  const snapshot = clone();
+  addFile(snapshot, "src/test/approved-route.fixture.ts", "export const fixture = true;");
+  assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
+});
+
+test("当前新增安全 backend contract 可通过精确路径边界", () => {
+  const snapshot = clone();
+  addFile(snapshot, "contracts/backend/additive.json", "{}");
+  assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
+});
 
 expectFailure(
-  "拒绝非批准来源大小漂移",
-  (snapshot) => {
-    findFile(snapshot, "src/main.tsx").size += 1;
-  },
-  /source size drift/u,
+  "拒绝非 backend contract",
+  (snapshot) => addFile(snapshot, "contracts/frontend/unreviewed.json", "{}"),
+  /unapproved repository file/u,
 );
 
-expectFailure(
-  "拒绝非批准来源权限漂移",
-  (snapshot) => {
-    findFile(snapshot, "src/main.tsx").mode = "100755";
-  },
-  /source mode drift/u,
-);
+test("导入基线证明不受当前分支、HEAD 或 worktree 内容影响", () => {
+  const snapshot = clone();
+  snapshot.branch = "frontend/another-approved-task";
+  snapshot.head = "b".repeat(40);
+  findFile(snapshot, "src/main.tsx").sha256 = "3".repeat(64);
+  assert.equal(validateRepositorySnapshot(snapshot).import_baseline_entries, 765);
+});
 
-expectFailure(
-  "拒绝非批准来源 Git blob 漂移",
-  (snapshot) => {
-    findFile(snapshot, "src/main.tsx").object_id = "0".repeat(40);
-  },
-  /source Git object drift/u,
-);
+for (const [name, mutate, message] of [
+  ["SHA 前移", (snapshot) => { snapshot.import_baseline.sha = snapshot.head; }, /import baseline SHA drift/u],
+  ["缺失", (snapshot) => { snapshot.import_baseline.exists = false; }, /import baseline missing/u],
+  ["非祖先", (snapshot) => { snapshot.import_baseline.is_ancestor = false; }, /not an ancestor/u],
+  ["tree 漂移", (snapshot) => { snapshot.import_baseline.tree_id = "0".repeat(40); }, /baseline tree drift/u],
+  ["mode 漂移", (snapshot) => { findBaselineFile(snapshot, "src/main.tsx").mode = "100755"; }, /baseline mode drift/u],
+  ["tree object 漂移", (snapshot) => { findBaselineFile(snapshot, "src/main.tsx").object_id = "0".repeat(40); }, /baseline tree object drift/u],
+  ["blob object 漂移", (snapshot) => { findBaselineFile(snapshot, "src/main.tsx").blob_object_id = "0".repeat(40); }, /baseline blob object drift/u],
+  ["size 漂移", (snapshot) => { findBaselineFile(snapshot, "src/main.tsx").size += 1; }, /baseline size drift/u],
+  ["blob size 漂移", (snapshot) => { findBaselineFile(snapshot, "src/main.tsx").blob_size += 1; }, /baseline blob size drift/u],
+  ["SHA256 漂移", (snapshot) => { findBaselineFile(snapshot, "src/main.tsx").sha256 = "0".repeat(64); }, /baseline content hash drift/u],
+]) {
+  expectFailure(`拒绝导入基线 ${name}`, mutate, message);
+}
 
 expectFailure(
   "拒绝未批准仓库文件",
@@ -264,9 +338,16 @@ expectFailure(
 
 for (const filePath of [
   ".env.local",
+  ".env.production",
   "private.pem",
   "credentials",
   "tokens",
+  "docs/access-token.md",
+  "docs/user.password.txt",
+  "docs/private-key.note",
+  "docs/service_credentials.json",
+  "docs/client-secret.yaml",
+  "docs/id_ed25519.backup",
 ]) {
   expectFailure(
     `拒绝 secret-like 文件 ${filePath}`,
@@ -274,6 +355,10 @@ for (const filePath of [
     /secret-like file forbidden/u,
   );
 }
+
+test("语义色 token 文件不是凭据文件", () => {
+  assert.doesNotThrow(() => validateRepositorySnapshot(clone()));
+});
 
 for (const filePath of [
   "node_modules/demo/index.js",
@@ -289,6 +374,506 @@ for (const filePath of [
     /generated artifact tracked/u,
   );
 }
+
+const command = (...parts) => parts.join(" ");
+const rawArgument = (source) => ({ source });
+function nodeCall(callee, executable, args) {
+  if (callee === "exec" || callee === "execSync") {
+    return `${callee}(${JSON.stringify(command(executable, ...args))})`;
+  }
+  const rendered = args.map((value) =>
+    typeof value === "string" ? JSON.stringify(value) : value.source);
+  return `${callee}(${JSON.stringify(executable)}, [${rendered.join(", ")}])`;
+}
+
+for (const [name, filePath, content, message] of [
+  [
+    "reviewed 反例 scripts publish",
+    "scripts/publish.mjs",
+    command("docker", "push", "registry.invalid/frontend"),
+    /production control forbidden \(container registry write\)/u,
+  ],
+  [
+    "reviewed 反例 scripts orchestrate",
+    "scripts/orchestrate.mjs",
+    command("ssh", "root@production"),
+    /production control forbidden \(remote shell or copy\)/u,
+  ],
+  [
+    "reviewed 反例 production workflow",
+    ".gitea/workflows/production.yml",
+    command("docker", "push", "registry.invalid/frontend"),
+    /production control forbidden \(container registry write\)/u,
+  ],
+  [
+    "reviewed 反例 access token 文档",
+    "docs/access-token.md",
+    "placeholder",
+    /secret-like file forbidden/u,
+  ],
+  [
+    "reviewed 反例未批准设计文件",
+    "design/unreviewed.js",
+    "export default {};",
+    /unapproved repository file/u,
+  ],
+]) {
+  expectFailure(name, (snapshot) => addFile(snapshot, filePath, content), message);
+}
+
+for (const [name, parts, message] of [
+  ["registry login", ["docker", "login", "registry.invalid"], /container registry write/u],
+  ["cluster control", ["kubectl", "apply", "-f", "prod.yml"], /cluster control/u],
+  [
+    "production compose",
+    ["docker", "compose", "-f", "compose.production.yml", "up"],
+    /production compose/u,
+  ],
+  ["package publish", ["npm", "publish"], /package or release publish/u],
+  ["repository remote write", ["git", "push", "origin", "main"], /repository remote write/u],
+  ["traffic rollback", ["rollback", "production"], /release control/u],
+  ["cross repository copy", ["cp", "dist/app.js", "../other/app.js"], /cross-repository write/u],
+]) {
+  expectFailure(
+    `拒绝中性脚本名中的 ${name}`,
+    (snapshot) => addFile(snapshot, "scripts/task-runner.mjs", command(...parts)),
+    message,
+  );
+}
+
+expectFailure(
+  "Makefile 中的生产控制内容同样 fail closed",
+  (snapshot) => {
+    findFile(snapshot, "Makefile").content += `\nrelease:\n\t${command("docker", "push", "registry.invalid/frontend")}\n`;
+  },
+  /production control forbidden \(container registry write\)/u,
+);
+
+for (const [name, content, message] of [
+  [
+    "execFile registry write",
+    nodeCall("execFile", "docker", ["push", "registry.invalid/image"]),
+    /container registry write/u,
+  ],
+  [
+    "spawnSync registry auth",
+    nodeCall("spawnSync", "docker", ["login", "registry.invalid"]),
+    /container registry write/u,
+  ],
+  [
+    "spawn repository write",
+    nodeCall("spawn", "git", ["push", "origin", "master"]),
+    /repository remote write/u,
+  ],
+  [
+    "execFile production compose",
+    nodeCall("execFile", "docker", ["compose", "-f", "compose.production.yml", "up", "-d"]),
+    /production compose/u,
+  ],
+  [
+    "execSync image registry write",
+    nodeCall("execSync", "docker", ["image", "push", "registry.invalid/image"]),
+    /container registry write/u,
+  ],
+  [
+    "execSync configured registry write",
+    nodeCall("execSync", "docker", ["--config", "/tmp/config", "push", "registry.invalid/image"]),
+    /container registry write/u,
+  ],
+]) {
+  expectFailure(
+    `拒绝 reviewed R2 ${name}`,
+    (snapshot) => addFile(snapshot, "scripts/programmatic-control.mjs", content),
+    message,
+  );
+}
+
+for (const [name, content, message] of [
+  [
+    "dynamic Docker registry target",
+    nodeCall("execFile", "docker", ["push", rawArgument("imageRef")]),
+    /container registry write/u,
+  ],
+  [
+    "dynamic Git branch",
+    nodeCall("spawn", "git", ["push", "origin", rawArgument("branch")]),
+    /repository remote write/u,
+  ],
+  [
+    "dynamic package path",
+    nodeCall("execFile", "npm", ["publish", rawArgument("packagePath")]),
+    /package or release publish/u,
+  ],
+  [
+    "dynamic production Compose file",
+    nodeCall("execFile", "docker", ["compose", "-f", rawArgument("productionFile"), "up"]),
+    /production compose/u,
+  ],
+  [
+    "dynamic cross repository copy",
+    nodeCall("execFile", "cp", [rawArgument("source"), "../other/app.js"]),
+    /cross-repository write/u,
+  ],
+  [
+    "buildx push equals option",
+    nodeCall("execFile", "docker", ["buildx", "build", "--push=true", "."]),
+    /container registry write/u,
+  ],
+  [
+    "repository write after config option",
+    nodeCall(
+      "execFile",
+      "git",
+      ["-c", "safe.directory=*", "push", "origin", "master"],
+    ),
+    /repository remote write/u,
+  ],
+]) {
+  expectFailure(
+    `拒绝 reviewed R3 ${name}`,
+    (snapshot) => addFile(snapshot, "scripts/programmatic-control.mjs", content),
+    message,
+  );
+}
+
+for (const [name, content, message] of [
+  [
+    "dynamic registry auth target",
+    nodeCall("spawnSync", "docker", ["login", rawArgument("registry")]),
+    /container registry write/u,
+  ],
+  [
+    "dynamic image registry target",
+    nodeCall("execFile", "docker", ["image", "push", rawArgument("imageRef")]),
+    /container registry write/u,
+  ],
+  [
+    "dynamic Compose profile",
+    nodeCall("execFile", "docker", ["compose", "--profile", rawArgument("profile"), "restart"]),
+    /production compose/u,
+  ],
+  [
+    "dynamic cross repository move",
+    nodeCall("execFile", "mv", ["dist/app.js", rawArgument("target")]),
+    /cross-repository write/u,
+  ],
+]) {
+  expectFailure(
+    `拒绝 ${name}`,
+    (snapshot) => addFile(snapshot, "scripts/programmatic-control.mjs", content),
+    message,
+  );
+}
+
+for (const callee of ["exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync"]) {
+  expectFailure(
+    `拒绝 ${callee} 的直接字面量 Git 写`,
+    (snapshot) => addFile(
+      snapshot,
+      "scripts/programmatic-control.mjs",
+      nodeCall(callee, "git", ["push", "origin", "master"]),
+    ),
+    /repository remote write/u,
+  );
+}
+
+for (const [name, content, message] of [
+  [
+    "programmatic package publish",
+    nodeCall("execFileSync", "npm", ["publish"]),
+    /package or release publish/u,
+  ],
+  [
+    "programmatic release",
+    nodeCall("spawnSync", "gh", ["release", "create", "v1"]),
+    /package or release publish/u,
+  ],
+  [
+    "programmatic cross repository copy",
+    nodeCall("execFile", "cp", ["dist/app.js", "../other/app.js"]),
+    /cross-repository write/u,
+  ],
+]) {
+  expectFailure(
+    `拒绝 ${name}`,
+    (snapshot) => addFile(snapshot, "scripts/programmatic-control.mjs", content),
+    message,
+  );
+}
+
+test("安全 Node 子进程 Docker build 与 Git fetch 继续允许", () => {
+  const snapshot = clone();
+  addFile(
+    snapshot,
+    "scripts/local-build.mjs",
+    [
+      nodeCall("execFile", "docker", ["build", rawArgument("buildContext")]),
+      nodeCall("spawnSync", "git", ["fetch", "origin"]),
+      nodeCall("exec", "npm", ["test"]),
+      nodeCall("execFile", "cp", ["src/main.tsx", "dist/main.tsx"]),
+    ].join("\n"),
+  );
+  assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
+});
+
+for (const [name, filePath, content, message] of [
+  [
+    "Shell buildx push equals option",
+    "scripts/publish-image.sh",
+    `#!/bin/sh\n${command("docker", "buildx", "build", "--push=true", ".")}\n`,
+    /container registry write/u,
+  ],
+  [
+    "Makefile dynamic Compose target",
+    "Makefile",
+    `\npublish:\n\t${command("docker", "compose", "-f", "\"$file\"", "up")}\n`,
+    /production compose/u,
+  ],
+  [
+    "YAML dynamic copy operands",
+    ".gitea/workflows/production.yml",
+    `name: production\njobs:\n  publish:\n    steps:\n      - run: ${command("cp", "\"$source\"", "\"$target\"")}\n`,
+    /cross-repository write/u,
+  ],
+]) {
+  expectFailure(
+    `拒绝 reviewed R4 ${name}`,
+    (snapshot) => {
+      if (filePath === "Makefile") findFile(snapshot, filePath).content += content;
+      else addFile(snapshot, filePath, content);
+    },
+    message,
+  );
+}
+
+test("安全 Shell Docker build、Git fetch 与本仓静态复制继续允许", () => {
+  const snapshot = clone();
+  addFile(
+    snapshot,
+    "scripts/local-operations.sh",
+    [
+      "#!/bin/sh",
+      command("docker", "build", "\"$context\""),
+      command("git", "fetch", "\"$remote\""),
+      command("cp", "src/main.tsx", "dist/main.tsx"),
+    ].join("\n"),
+  );
+  assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
+});
+
+for (const [name, filePath, content] of [
+  [
+    "Shell inline -f dynamic target",
+    "scripts/compose-up.sh",
+    `#!/bin/sh\n${command("docker", "compose", "-f=\"$file\"", "up")}\n`,
+  ],
+  [
+    "Makefile inline -f dynamic target",
+    "Makefile",
+    `\npublish:\n\t${command("docker", "compose", "-f=$file", "up")}\n`,
+  ],
+  [
+    "Workflow inline -f dynamic target",
+    ".gitea/workflows/production.yml",
+    `name: production\njobs:\n  publish:\n    steps:\n      - run: ${command("docker", "compose", "-f=\"$file\"", "up")}\n`,
+  ],
+  [
+    "Node inline -f dynamic target",
+    "scripts/programmatic-control.mjs",
+    nodeCall("execFile", "docker", ["compose", rawArgument("`-f=${file}`"), "up"]),
+  ],
+]) {
+  expectFailure(
+    `拒绝 reviewed R5 ${name}`,
+    (snapshot) => {
+      if (filePath === "Makefile") findFile(snapshot, filePath).content += content;
+      else addFile(snapshot, filePath, content);
+    },
+    /production control forbidden \(production compose\)/u,
+  );
+}
+
+expectFailure(
+  "拒绝静态 production inline -f Compose",
+  (snapshot) => addFile(
+    snapshot,
+    "scripts/production-compose.sh",
+    `#!/bin/sh\n${command("docker", "compose", "-f=compose.production.yml", "up")}\n`,
+  ),
+  /production control forbidden \(production compose\)/u,
+);
+
+test("静态本地 inline -f Compose 对 Shell 与 Node 继续允许", () => {
+  const snapshot = clone();
+  addFile(
+    snapshot,
+    "scripts/local-compose.sh",
+    `#!/bin/sh\n${command("docker", "compose", "-f=compose.local.yml", "up")}\n`,
+  );
+  addFile(
+    snapshot,
+    "scripts/local-compose.mjs",
+    nodeCall("execFile", "docker", ["compose", "-f=compose.local.yml", "up"]),
+  );
+  assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 2);
+});
+
+for (const [name, content, message] of [
+  [
+    "double-quoted -f concatenation",
+    nodeCall("execFile", "docker", [
+      "compose",
+      rawArgument('"-f=" + file'),
+      "up",
+    ]),
+    /production compose/u,
+  ],
+  [
+    "single-quoted --file concatenation",
+    nodeCall("execFile", "docker", [
+      "compose",
+      rawArgument("'--file=' + file"),
+      "up",
+    ]),
+    /production compose/u,
+  ],
+  [
+    "double-quoted --profile concatenation",
+    nodeCall("execFile", "docker", [
+      "compose",
+      rawArgument('"--profile=" + profile'),
+      "restart",
+    ]),
+    /production compose/u,
+  ],
+  [
+    "single-quoted --push concatenation",
+    nodeCall("execFile", "docker", [
+      "buildx",
+      "build",
+      rawArgument("'--push=' + flag"),
+      ".",
+    ]),
+    /container registry write/u,
+  ],
+]) {
+  expectFailure(
+    `拒绝 reviewed R6 ${name}`,
+    (snapshot) => addFile(snapshot, "scripts/programmatic-control.mjs", content),
+    message,
+  );
+}
+
+test("安全 Node 拼接 Docker tag 与动态 Git remote 继续允许", () => {
+  const snapshot = clone();
+  addFile(
+    snapshot,
+    "scripts/local-programmatic-control.mjs",
+    [
+      nodeCall("execFile", "docker", [
+        "build",
+        rawArgument('"--tag=" + localTag'),
+        ".",
+      ]),
+      nodeCall("execFile", "git", ["fetch", rawArgument("remote")]),
+    ].join("\n"),
+  );
+  assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
+});
+
+for (const [name, content, message] of [
+  [
+    "parenthesized -f concatenation",
+    nodeCall("execFile", "docker", [
+      "compose",
+      rawArgument('("-f=" + file)'),
+      "up",
+    ]),
+    /production compose/u,
+  ],
+  [
+    "parenthesized single-quoted --push concatenation",
+    nodeCall("execFile", "docker", [
+      "buildx",
+      "build",
+      rawArgument("('--push=' + flag)"),
+      ".",
+    ]),
+    /container registry write/u,
+  ],
+  [
+    "nested parenthesized --profile concatenation",
+    nodeCall("execFile", "docker", [
+      "compose",
+      rawArgument("((\"--profile=\" + profile))"),
+      "restart",
+    ]),
+    /production compose/u,
+  ],
+]) {
+  expectFailure(
+    `拒绝 reviewed R7 ${name}`,
+    (snapshot) => addFile(snapshot, "scripts/programmatic-control.mjs", content),
+    message,
+  );
+}
+
+test("安全括号化 Docker tag 拼接继续允许", () => {
+  const snapshot = clone();
+  addFile(
+    snapshot,
+    "scripts/local-programmatic-control.mjs",
+    nodeCall("execFile", "docker", [
+      "build",
+      rawArgument('("--tag=" + localTag)'),
+      ".",
+    ]),
+  );
+  assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
+});
+
+test("安全脚本内容继续允许演进", () => {
+  const snapshot = clone();
+  addFile(snapshot, "scripts/check-local-format.mjs", "process.stdout.write('ok');");
+  assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
+});
+
+expectFailure(
+  "未批准的中性 workflow 仍 fail closed",
+  (snapshot) => addFile(snapshot, ".gitea/workflows/check.yml", "name: check"),
+  /unapproved repository file/u,
+);
+
+expectFailure(
+  "生产控制文件内容读取异常时 fail closed",
+  (snapshot) => {
+    findFile(snapshot, "scripts/first-screen-js.mjs").content = null;
+  },
+  /current file content unreadable/u,
+);
+
+expectFailure(
+  "生产控制文件控制字符时 fail closed",
+  (snapshot) => {
+    findFile(snapshot, "scripts/first-screen-js.mjs").content += "\u0001";
+  },
+  /control character in production control file/u,
+);
+
+expectFailure(
+  "生产控制文件 symlink 时 fail closed",
+  (snapshot) => {
+    findFile(snapshot, "scripts/first-screen-js.mjs").kind = "symlink";
+  },
+  /symlink forbidden/u,
+);
+
+test("生产控制文件非 UTF-8 时 fail closed", () => {
+  assert.throws(
+    () => decodePolicyText("scripts/unsafe.mjs", Buffer.from([0xff])),
+    /non-UTF-8 current file/u,
+  );
+});
 
 for (const filePath of [
   "web/src/main.tsx",
@@ -468,7 +1053,7 @@ expectFailure(
     );
     snapshot.files.splice(index, 1);
   },
-  /manifest source missing|visual golden count drift/u,
+  /visual golden count drift/u,
 );
 
 expectFailure(
@@ -476,7 +1061,7 @@ expectFailure(
   (snapshot) => {
     findFile(snapshot, "design/reference/support.js").path = "design/reference/renamed.js";
   },
-  /manifest source missing|design reference drift/u,
+  /unapproved repository file|design reference drift/u,
 );
 
 test("工具链版本必须精确匹配", () => {
