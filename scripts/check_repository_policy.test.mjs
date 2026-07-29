@@ -1110,6 +1110,115 @@ expectFailure(
 );
 
 expectFailure(
+  "拒绝共同规范 exact-SHA 链接漂移",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/CODE-STANDARDS.md");
+    file.content = file.content.replaceAll(
+      "b46e1f45494d56b274041a1c6f0d99656fdb605f",
+      "0".repeat(40),
+    );
+  },
+  /shared standards exact-SHA link count drift/u,
+);
+
+expectFailure(
+  "拒绝重复共同规范 exact-SHA URL",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/CODE-STANDARDS.md");
+    const url = file.content.match(/https:\/\/git\.a-stock\.cc\/[^\s)]+\/CODE-STANDARDS\.md/u)?.[0];
+    assert.ok(url);
+    file.content += `\n${url}\n`;
+  },
+  /shared standards exact-SHA link count drift: 2/u,
+);
+
+for (const section of [
+  "## 1. 固定工具链与可重复构建",
+  "## 3. 依赖方向与模块边界",
+  "## 5. 完整用户流程、五态与数据诚实",
+  "## 6. 视觉一致性",
+  "## 8. 组件、hook、抽象与文件规模",
+  "## 9. 可访问性与交互",
+  "## 11. 简洁与全链路性能",
+]) {
+  expectFailure(
+    `拒绝删除稳定规范章节 ${section}`,
+    (snapshot) => {
+      const file = findFile(snapshot, "docs/CODE-STANDARDS.md");
+      file.content = file.content.replace(section, "## 已删除");
+    },
+    /frontend standards section count drift/u,
+  );
+}
+
+expectFailure(
+  "拒绝重复稳定章节及冲突正文",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/CODE-STANDARDS.md");
+    file.content += "\n## 11. 简洁与全链路性能\n- 冲突正文：只看最短代码。\n";
+  },
+  /frontend standards section count drift.+: 2/u,
+);
+
+expectFailure(
+  "拒绝角色缺少唯一规范入口",
+  (snapshot) => {
+    const file = findFile(snapshot, "agents/verifier.md");
+    file.content = file.content.replace("docs/CODE-STANDARDS.md", "docs/OTHER.md");
+  },
+  /standards route count drift/u,
+);
+
+expectFailure(
+  "拒绝 consumer 重复规范入口",
+  (snapshot) => {
+    const file = findFile(snapshot, "agents/verifier.md");
+    file.content += "\n再次阅读 docs/CODE-STANDARDS.md。\n";
+  },
+  /standards route count drift.+: 2/u,
+);
+
+expectFailure(
+  "拒绝角色文件复制规范正文",
+  (snapshot) => {
+    findFile(snapshot, "agents/developer-a.md").content +=
+      "\n## 11. 简洁与全链路性能\n";
+  },
+  /frontend standards body duplicated/u,
+);
+
+expectFailure(
+  "拒绝第二份前端规范文档",
+  (snapshot) => addFile(snapshot, "docs/FRONTEND-CODE-STANDARDS.md", "# 重复规范"),
+  /competing frontend standards document/u,
+);
+
+expectFailure(
+  "拒绝前端规范失去中文主导",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/CODE-STANDARDS.md");
+    file.content += `\n${"english ".repeat(10_000)}`;
+  },
+  /frontend standards must remain Chinese-first/u,
+);
+
+expectFailure(
+  "拒绝把两个消费者恢复为所有抽象的硬前置",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/CODE-STANDARDS.md");
+    file.content += "\n- 新抽象必须有两个以上真实消费者。\n";
+  },
+  /single-consumer boundary abstraction forbidden/u,
+);
+
+test("必要的单消费者安全 Schema 契约抽象未被规范禁止", () => {
+  const standards = findFile(clone(), "docs/CODE-STANDARDS.md").content;
+  assert.match(standards, /强制安全、Schema 或契约边界/u);
+  assert.match(standards, /单消费者.+必要边界也可以成立/u);
+  assert.doesNotMatch(standards, /新抽象.+必须.+两个以上真实消费者/u);
+});
+
+expectFailure(
   "拒绝视觉 golden 数量漂移",
   (snapshot) => {
     const index = snapshot.files.findIndex(({ path: filePath }) =>

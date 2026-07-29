@@ -115,6 +115,30 @@ const ROLE_SECTIONS = Object.freeze(
   ["职责与读写边界", "首次接入", "日常流程", "Review 与验收", "升级接口", "禁止事项"]
     .map((name) => `## ${name}`),
 );
+const FRONTEND_STANDARDS_PATH = "docs/CODE-STANDARDS.md";
+const SHARED_STANDARDS_URL =
+  "https://git.a-stock.cc/a-stock/a-stock-deploy/src/commit/"
+  + "b46e1f45494d56b274041a1c6f0d99656fdb605f/docs/CODE-STANDARDS.md";
+const FRONTEND_STANDARDS_SECTIONS = Object.freeze([
+  "## 1. 固定工具链与可重复构建",
+  "## 2. TypeScript 与 API 边界",
+  "## 3. 依赖方向与模块边界",
+  "## 4. 数据请求、缓存与异步所有权",
+  "## 5. 完整用户流程、五态与数据诚实",
+  "## 6. 视觉一致性",
+  "## 8. 组件、hook、抽象与文件规模",
+  "## 9. 可访问性与交互",
+  "## 11. 简洁与全链路性能",
+  "## 12. 测试规范",
+  "## 13. Git、Issue 与 PR",
+  "## 14. Review 清单",
+]);
+const STANDARDS_CONSUMERS = Object.freeze([
+  "AGENTS.md",
+  "README.md",
+  "agents/COMMON.md",
+  ...Object.keys(ROLE_FILES),
+]);
 const PROHIBITED_IDENTITIES = Object.freeze([
   ["Clau", "de"].join(""),
   ["Co", "dex"].join(""),
@@ -622,6 +646,58 @@ function validateRoles(fileMap) {
     }
   }
 }
+function isCompetingStandardsPath(filePath) {
+  if (!filePath.startsWith("docs/") || !filePath.endsWith(".md")) return false;
+  const normalized = path.posix.basename(filePath).normalize("NFKC").toLowerCase()
+    .replace(/[-_ ]/gu, "");
+  return normalized.includes("codestandards")
+    || normalized.includes("frontendstandards")
+    || /(?:代码|工程)规范/u.test(normalized);
+}
+function countLiteral(content, literal) {
+  return content.split(literal).length - 1;
+}
+function validateFrontendStandards(fileMap) {
+  const standards = fileMap.get(FRONTEND_STANDARDS_PATH)?.content;
+  invariant(typeof standards === "string", `standards entry missing: ${FRONTEND_STANDARDS_PATH}`);
+  const sharedLinkCount = [...fileMap.values()].reduce(
+    (count, file) => count + (
+      typeof file.content === "string" ? countLiteral(file.content, SHARED_STANDARDS_URL) : 0
+    ),
+    0,
+  );
+  invariant(sharedLinkCount === 1, `shared standards exact-SHA link count drift: ${sharedLinkCount}`);
+  for (const section of FRONTEND_STANDARDS_SECTIONS) {
+    const count = countLiteral(standards, section);
+    invariant(count === 1, `frontend standards section count drift (${section}): ${count}`);
+  }
+  const hanCount = standards.match(/\p{Script=Han}/gu)?.length ?? 0;
+  const latinWordCount = standards.match(/[A-Za-z][A-Za-z0-9_-]*/gu)?.length ?? 0;
+  invariant(hanCount > latinWordCount, "frontend standards must remain Chinese-first");
+  invariant(
+    !/新抽象[^\n]{0,80}(?:必须|仅限)[^\n]{0,40}两个以上真实消费者/u.test(standards),
+    "single-consumer boundary abstraction forbidden",
+  );
+  for (const filePath of STANDARDS_CONSUMERS) {
+    const content = fileMap.get(filePath)?.content;
+    const routeCount = typeof content === "string"
+      ? countLiteral(content, FRONTEND_STANDARDS_PATH)
+      : 0;
+    invariant(
+      routeCount === 1,
+      `standards route count drift (${filePath}): ${routeCount}`,
+    );
+    for (const section of FRONTEND_STANDARDS_SECTIONS) {
+      invariant(!content.includes(section), `frontend standards body duplicated: ${filePath}`);
+    }
+  }
+  for (const filePath of fileMap.keys()) {
+    invariant(
+      filePath === FRONTEND_STANDARDS_PATH || !isCompetingStandardsPath(filePath),
+      `competing frontend standards document: ${filePath}`,
+    );
+  }
+}
 function validateGovernance(fileMap) {
   for (const filePath of APPROVED_GOVERNANCE_PATHS) {
     const content = fileMap.get(filePath)?.content;
@@ -644,6 +720,7 @@ function validateGovernance(fileMap) {
     "README verifier directory/branch drift",
   );
   validateRoles(fileMap);
+  validateFrontendStandards(fileMap);
 }
 export function validateToolchain(nodeVersion, npmVersion) {
   invariant(nodeVersion === EXPECTED_NODE_VERSION, `Node version drift: ${nodeVersion}`);

@@ -16,7 +16,7 @@ write_scope: 仓外临时探针和验收报告；仓内代码与 Git 为只读
 ## 首次接入
 
 1. 核对主树分支、exact HEAD、目标提交祖先关系、工作树和 `index.lock`。
-2. 阅读 `agents/COMMON.md`、验收 Issue、被验证 PR 与相关代码规范。
+2. 阅读 `agents/COMMON.md`、`docs/CODE-STANDARDS.md`、验收 Issue 与被验证 PR。
 3. 记录现有运行态，不主动部署、重启或改变服务配置。
 
 ## 日常流程
