@@ -93,31 +93,29 @@ def content_payload(data: bytes, message: str, branch: str, blob_sha: str | None
 def decode_remote_content(value: Any, path: str) -> tuple[bytes, str] | None:
     if value is None:
         return None
-    row = strict_object(
-        value,
-        {
-            "name",
-            "path",
-            "sha",
-            "type",
-            "content",
-            "encoding",
-            "url",
-            "html_url",
-            "git_url",
-            "download_url",
-            "_links",
-        },
-        "content",
-    )
-    if row["path"] != path or row["type"] != "file" or row["encoding"] != "base64":
+    required = {"name", "path", "sha", "type", "content", "encoding"}
+    if not isinstance(value, dict) or not required <= set(value):
+        raise SafeFailure("content response shape invalid")
+    row = value
+    if (
+        row["name"] != pathlib.PurePosixPath(path).name
+        or row["path"] != path
+        or row["type"] != "file"
+        or row["encoding"] != "base64"
+        or row.get("submodule_git_url") is not None
+        or row.get("target") is not None
+    ):
         raise SafeFailure("content identity invalid")
     if not isinstance(row["sha"], str) or not SHA_RE.fullmatch(row["sha"]):
         raise SafeFailure("content blob invalid")
     try:
-        return base64.b64decode(row["content"], validate=True), row["sha"]
+        content = base64.b64decode(row["content"], validate=True)
     except (ValueError, TypeError):
         raise SafeFailure("content encoding invalid") from None
+    header = f"blob {len(content)}\0".encode()
+    if hashlib.sha1(header + content).hexdigest() != row["sha"]:
+        raise SafeFailure("content blob invalid")
+    return content, row["sha"]
 
 
 def branch_sha(api: Gitea, branch: str) -> str | None:

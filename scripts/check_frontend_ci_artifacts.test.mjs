@@ -1278,10 +1278,19 @@ function contentRow(filePath, bytes) {
   return {
     name: path.posix.basename(filePath),
     path: filePath,
-    sha: "3".repeat(40),
+    sha: createHash("sha1")
+      .update(Buffer.from(`blob ${bytes.length}\0`))
+      .update(bytes)
+      .digest("hex"),
     type: "file",
     content: bytes.toString("base64"),
     encoding: "base64",
+    size: bytes.length,
+    submodule_git_url: null,
+    target: null,
+    last_commit_sha: "4".repeat(40),
+    last_author_date: "2026-07-29T03:00:00Z",
+    last_committer_date: "2026-07-29T03:00:00Z",
     url: "safe",
     html_url: "safe",
     git_url: "safe",
@@ -1317,6 +1326,24 @@ async function startFakeGitea(options = {}) {
   const fileAt = (ref, filePath) => {
     const sha = state.branches.get(ref);
     return sha ? state.filesByCommit.get(sha)?.get(filePath) : undefined;
+  };
+  const contentResponse = (filePath, bytes) => {
+    if (options.contentFault === "array") return [];
+    const row = contentRow(filePath, bytes);
+    if (options.contentFault?.startsWith("missing-")) {
+      delete row[options.contentFault.slice("missing-".length)];
+    }
+    if (options.contentFault === "wrong-path") row.path = `unsafe/${filePath}`;
+    if (options.contentFault === "wrong-name") row.name = "wrong.json";
+    if (options.contentFault === "wrong-type") row.type = "symlink";
+    if (options.contentFault === "wrong-encoding") row.encoding = "utf-8";
+    if (options.contentFault === "content-non-string") row.content = 123;
+    if (options.contentFault === "invalid-base64") row.content = "%%%";
+    if (options.contentFault === "bad-sha-format") row.sha = "bad-sha";
+    if (options.contentFault === "sha-mismatch") row.sha = "f".repeat(40);
+    if (options.contentFault === "submodule") row.submodule_git_url = "ssh://unsafe/repo";
+    if (options.contentFault === "target") row.target = "../unsafe";
+    return row;
   };
   const compareRows = (base, head) => {
     if (options.selfParent) {
@@ -1396,7 +1423,7 @@ async function startFakeGitea(options = {}) {
       const filePath = decodeURIComponent(contentMatch[1]);
       const data = fileAt(url.searchParams.get("ref"), filePath);
       if (data === undefined) response.writeHead(404).end("{}");
-      else response.end(JSON.stringify(contentRow(filePath, data)));
+      else response.end(JSON.stringify(contentResponse(filePath, data)));
       return;
     }
     if (contentMatch && ["POST", "PUT"].includes(request.method)) {
@@ -1637,6 +1664,110 @@ test("fake Gitea compact compare 合法单提交链可零写复用", async () =>
     fixture.server.close();
   }
 });
+
+test("fake Gitea 1.27 contents additive 元数据通过严格内容绑定", async () => {
+  const fixture = await startFakeGitea({ compactCompare: true });
+  const directory = temporary("bot-content-gitea-127");
+  const files = makeRelease(directory);
+  const branch = `bot/frontend-release/${SHA}`;
+  fixture.seedBranch(branch, desiredReleaseFiles(files));
+  try {
+    const result = await runAsync("python3", [
+      "ci/ci_create_handoff_pr.py",
+      "--release-manifest", files.release,
+      "--handoff-manifest", files.handoff,
+    ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /handoff_writes=0/u);
+    assert.equal(fixture.state.writes.length, 0);
+    assert.equal(fixture.state.pulls.length, 1);
+  } finally {
+    fixture.server.close();
+  }
+});
+
+test("fake Gitea 半完成分支只续写 handoff 并在二次执行零写复用 PR", async () => {
+  const fixture = await startFakeGitea({ compactCompare: true });
+  const directory = temporary("bot-content-partial-recovery");
+  const files = makeRelease(directory);
+  const branch = `bot/frontend-release/${SHA}`;
+  const currentHead = fixture.seedBranch(
+    branch,
+    new Map([[TARGET_PATHS[0], readFileSync(files.release)]]),
+  );
+  try {
+    const first = await runAsync("python3", [
+      "ci/ci_create_handoff_pr.py",
+      "--release-manifest", files.release,
+      "--handoff-manifest", files.handoff,
+    ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /handoff_status=CREATED/u);
+    assert.match(first.stdout, /handoff_writes=1/u);
+    assert.deepEqual(fixture.state.writes, [`POST ${TARGET_PATHS[1]}`]);
+    const finalHead = fixture.state.branches.get(branch);
+    assert.deepEqual(fixture.state.compareOrders.slice(0, 2), [
+      [currentHead],
+      [finalHead, currentHead],
+    ]);
+    assert.deepEqual(fixture.state.compareTotals.slice(0, 2), [1, 2]);
+    assert.equal(fixture.state.pulls.length, 1);
+
+    const second = await runAsync("python3", [
+      "ci/ci_create_handoff_pr.py",
+      "--release-manifest", files.release,
+      "--handoff-manifest", files.handoff,
+    ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /handoff_status=REUSED/u);
+    assert.match(second.stdout, /handoff_writes=0/u);
+    assert.deepEqual(fixture.state.writes, [`POST ${TARGET_PATHS[1]}`]);
+    assert.equal(fixture.state.pulls.length, 1);
+    assert.equal(fixture.state.branches.get(branch), finalHead);
+  } finally {
+    fixture.server.close();
+  }
+});
+
+for (const [name, contentFault, pattern] of [
+  ...["name", "path", "sha", "type", "content", "encoding"].map((field) => [
+    `缺关键字段 ${field}`,
+    `missing-${field}`,
+    /content response shape invalid/u,
+  ]),
+  ["错误 path", "wrong-path", /content identity invalid/u],
+  ["错误 name", "wrong-name", /content identity invalid/u],
+  ["危险对象 type", "wrong-type", /content identity invalid/u],
+  ["错误 encoding", "wrong-encoding", /content identity invalid/u],
+  ["content 非字符串", "content-non-string", /content encoding invalid/u],
+  ["非法 Base64", "invalid-base64", /content encoding invalid/u],
+  ["非法 blob SHA", "bad-sha-format", /content blob invalid/u],
+  ["blob SHA 与内容不匹配", "sha-mismatch", /content blob invalid/u],
+  ["非空 submodule_git_url", "submodule", /content identity invalid/u],
+  ["非空 target", "target", /content identity invalid/u],
+  ["危险响应对象类型", "array", /content response shape invalid/u],
+]) {
+  test(`fake Gitea contents ${name}时写前 fail closed`, async () => {
+    const fixture = await startFakeGitea({ compactCompare: true, contentFault });
+    const directory = temporary("bot-content-invalid");
+    const files = makeRelease(directory);
+    const branch = `bot/frontend-release/${SHA}`;
+    fixture.seedBranch(branch, desiredReleaseFiles(files));
+    try {
+      const result = await runAsync("python3", [
+        "ci/ci_create_handoff_pr.py",
+        "--release-manifest", files.release,
+        "--handoff-manifest", files.handoff,
+      ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, pattern);
+      assert.equal(fixture.state.writes.length, 0);
+      assert.equal(fixture.state.pulls.length, 0);
+    } finally {
+      fixture.server.close();
+    }
+  });
+}
 
 test("fake Gitea compact compare 严格接受真实三提交 head 到 base 顺序", async () => {
   const fixture = await startFakeGitea({ compactCompare: true });
