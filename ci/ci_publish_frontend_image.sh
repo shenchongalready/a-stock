@@ -107,6 +107,41 @@ discard_docker_capture() {
   docker_stderr_file=""
 }
 
+file_equals_line() {
+  local file="$1" expected="$2"
+  printf '%s' "$expected" | cmp -s - "$file" \
+    || printf '%s\n' "$expected" | cmp -s - "$file" \
+    || printf '%s\r\n' "$expected" | cmp -s - "$file"
+}
+
+file_is_empty_or_empty_array() {
+  local file="$1" contents
+  [[ ! -s "$file" ]] && return 0
+  contents="$(cat "$file")"
+  [[ "$contents" =~ ^[[:space:]]*\[\][[:space:]]*$ ]]
+}
+
+docker_missing_ref_output_is_exact() {
+  local ref="$1"
+  file_is_empty_or_empty_array "$docker_stdout_file" || return 1
+  file_equals_line "$docker_stderr_file" "Error: No such image: $ref" \
+    || file_equals_line "$docker_stderr_file" \
+      "Error response from daemon: No such image: $ref" \
+    || file_equals_line "$docker_stderr_file" "No such image: $ref" \
+    || file_equals_line "$docker_stderr_file" "Error: No such object: $ref" \
+    || file_equals_line "$docker_stderr_file" \
+      "Error response from daemon: No such object: $ref" \
+    || file_equals_line "$docker_stderr_file" "No such object: $ref"
+}
+
+manifest_missing_output_is_exact() {
+  local ref="$1"
+  [[ ! -s "$docker_stdout_file" ]] || return 1
+  file_equals_line "$docker_stderr_file" "manifest unknown" \
+    || file_equals_line "$docker_stderr_file" "manifest unknown: manifest unknown" \
+    || file_equals_line "$docker_stderr_file" "no such manifest: $ref"
+}
+
 write_retry_evidence() {
   local status="$1" evidence="$run_dir/retry-evidence"
   [[ "$status" =~ ^[A-Z0-9_]+$ ]] || return 1
@@ -122,24 +157,16 @@ docker_fail() {
 }
 
 docker_ref_exists() {
-  local ref="$1" operation="$2" inspect_error inspect_output
+  local ref="$1" operation="$2"
   if capture_docker "$operation" image inspect "$ref"; then
     discard_docker_capture
     return 0
   fi
-  inspect_error="$(tr -d '\r' <"$docker_stderr_file")"
-  inspect_output="$(tr -d '\r' <"$docker_stdout_file")"
-  discard_docker_capture
-  if [[ -z "$inspect_output" ]] && {
-    [[ "$inspect_error" == "Error: No such image: $ref" ]] \
-      || [[ "$inspect_error" == "Error response from daemon: No such image: $ref" ]] \
-      || [[ "$inspect_error" == "No such image: $ref" ]] \
-      || [[ "$inspect_error" == "Error: No such object: $ref" ]] \
-      || [[ "$inspect_error" == "Error response from daemon: No such object: $ref" ]] \
-      || [[ "$inspect_error" == "No such object: $ref" ]]
-  }; then
+  if docker_missing_ref_output_is_exact "$ref"; then
+    discard_docker_capture
     return 1
   fi
+  discard_docker_capture
   return 2
 }
 
@@ -353,15 +380,11 @@ if capture_docker manifest-probe manifest inspect "$remote_tag"; then
   discard_docker_capture
   publish_state="existing"
 else
-  probe="$(tr -d '\r' <"$docker_stderr_file")"
-  probe_output="$(tr -d '\r' <"$docker_stdout_file")"
-  discard_docker_capture
-  if [[ -n "$probe_output" ]] || {
-    [[ "$probe" != "manifest unknown" ]] \
-      && [[ "$probe" != "manifest unknown: manifest unknown" ]]
-  }; then
+  if ! manifest_missing_output_is_exact "$remote_tag"; then
+    discard_docker_capture
     docker_fail "REMOTE_MANIFEST_PROBE_FAILED"
   fi
+  discard_docker_capture
   if ! capture_docker image-tag tag "$local_image" "$remote_tag"; then
     docker_fail "IMAGE_TAG_FAILED"
   fi

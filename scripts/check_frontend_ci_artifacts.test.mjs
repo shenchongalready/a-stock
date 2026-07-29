@@ -301,12 +301,22 @@ if [[ "$cmd" == image && "$1" == inspect ]]; then
     if grep -Fxq -- "$image" "$state_file"; then
       printf '[]\\n'
     else
+      case "\${FAKE_MISSING_REF_OUTPUT:-empty}" in
+        array) printf '[]\\n' ;;
+        array-whitespace) printf ' \\t[]\\r\\n' ;;
+        array-inner-whitespace) printf '[ ]\\n' ;;
+        json) printf '{}\\n' ;;
+        nonempty-json) printf '[{"Id":"unsafe"}]\\n' ;;
+      esac
       case "\${FAKE_MISSING_REF_STYLE:-daemon-image}" in
         error-image) printf 'Error: No such image: %s\\n' "$image" >&2 ;;
         bare-image) printf 'No such image: %s\\n' "$image" >&2 ;;
         error-object) printf 'Error: No such object: %s\\n' "$image" >&2 ;;
         daemon-object) printf 'Error response from daemon: No such object: %s\\n' "$image" >&2 ;;
         bare-object) printf 'No such object: %s\\n' "$image" >&2 ;;
+        wrong-ref) printf 'Error response from daemon: No such image: %s\\n' "other/ref:tag" >&2 ;;
+        network) printf 'network denied\\n' >&2 ;;
+        unauthorized) printf 'unauthorized\\n' >&2 ;;
         *) printf 'Error response from daemon: No such image: %s\\n' "$image" >&2 ;;
       esac
       exit 1
@@ -335,9 +345,19 @@ elif [[ "$cmd" == buildx ]]; then
 elif [[ "$cmd" == manifest ]]; then
   [[ "\${FAKE_FAIL_ON:-}" != manifest ]] || hostile_fail
   if [[ "\${FAKE_REMOTE_MODE:-missing}" == missing ]]; then
-    printf 'manifest unknown\\n' >&2; exit 1
+    case "\${FAKE_MANIFEST_STDOUT_MODE:-empty}" in
+      array) printf '[]\\n' ;;
+      json) printf '{}\\n' ;;
+    esac
+    printf '%s\\n' "\${FAKE_MANIFEST_ERROR:-manifest unknown}" >&2
+    exit 1
   elif [[ "\${FAKE_REMOTE_MODE:-missing}" == error ]]; then
-    printf 'network denied\\n' >&2; exit 1
+    case "\${FAKE_MANIFEST_STDOUT_MODE:-empty}" in
+      array) printf '[]\\n' ;;
+      json) printf '{}\\n' ;;
+    esac
+    printf '%s\\n' "\${FAKE_MANIFEST_ERROR:-network denied}" >&2
+    exit 1
   else
     printf '{}\\n'
   fi
@@ -929,6 +949,59 @@ for (const style of [
   });
 }
 
+for (const output of ["array", "array-whitespace"]) {
+  test(`cleanup 接受 Docker 29 缺失引用 stdout ${output}`, () => {
+    const directory = temporary(`publish-cleanup-docker29-${output}`);
+    const env = dockerEnvironment(directory, {
+      FAKE_MISSING_REF_OUTPUT: output,
+      FAKE_MISSING_REF_STYLE: "daemon-image",
+    });
+    writeFileSync(path.join(env.FAKE_DOCKER_STATE, "refs"), "");
+    const result = cleanupPublish(env);
+    expectPass(result);
+    assert.doesNotMatch(result.stderr, /CLEANUP_/u);
+    assert.equal(
+      existsSync(path.join(env.RUNNER_TEMP, "astock-frontend-test-run")),
+      false,
+    );
+  });
+}
+
+test("cleanup 对 Docker 29 非精确缺失输出 fail closed", () => {
+  for (const [style, output] of [
+    ["network", "array"],
+    ["unauthorized", "array"],
+    ["wrong-ref", "array"],
+    ["daemon-image", "array-inner-whitespace"],
+    ["daemon-image", "json"],
+    ["daemon-image", "nonempty-json"],
+  ]) {
+    const directory = temporary(`publish-cleanup-docker29-reject-${style}-${output}`);
+    const env = dockerEnvironment(directory, {
+      FAKE_MISSING_REF_OUTPUT: output,
+      FAKE_MISSING_REF_STYLE: style,
+    });
+    writeFileSync(path.join(env.FAKE_DOCKER_STATE, "refs"), "");
+    const result = cleanupPublish(env);
+    expectFail(result, /CLEANUP_INSPECT_FAILED/u);
+    assert.equal(
+      (readFileSync(env.FAKE_DOCKER_LOG, "utf8").match(/^image rm /gmu) ?? []).length,
+      0,
+    );
+    const runDirectory = path.join(env.RUNNER_TEMP, "astock-frontend-test-run");
+    assert.match(
+      readFileSync(path.join(runDirectory, "retry-evidence"), "utf8"),
+      /status=CLEANUP_INSPECT_FAILED/u,
+    );
+    expectPass(cleanupPublish({
+      ...env,
+      FAKE_MISSING_REF_OUTPUT: "empty",
+      FAKE_MISSING_REF_STYLE: "daemon-image",
+    }));
+    assert.equal(existsSync(runDirectory), false);
+  }
+});
+
 test("远端同 SHA 内容一致时零覆盖，冲突时 fail closed", () => {
   for (const [mode, expected, pushes] of [["same", 0, 0], ["conflict", 1, 0]]) {
     const directory = temporary(`publish-${mode}`);
@@ -973,20 +1046,42 @@ test("远端存在性探测异常时 fail closed 且零 push", () => {
   );
 });
 
+test("ACR 精确 no such manifest 进入首发且只 push 一次", () => {
+  const directory = temporary("publish-acr-no-such-manifest");
+  const remoteTag = `${REPOSITORY}:sha-${SHA}`;
+  const env = dockerEnvironment(directory, {
+    FAKE_MANIFEST_ERROR: `no such manifest: ${remoteTag}`,
+  });
+  const result = run("bash", [
+    "ci/ci_publish_frontend_image.sh",
+    `astock-frontend-ci:${SHA}-test-run`,
+  ], { env });
+  expectPass(result);
+  assert.match(result.stdout, /publish_state=published/u);
+  const calls = readFileSync(env.FAKE_DOCKER_LOG, "utf8");
+  assert.equal((calls.match(/^push /gmu) ?? []).length, 1);
+  assert.match(calls, new RegExp(`^push ${remoteTag.replaceAll(".", "\\.")}$`, "mu"));
+  expectPass(cleanupPublish(env));
+});
+
 test("权限与网络错误不能伪装 manifest-not-found 进入 push", () => {
-  for (const message of ["name unknown", "not found", "unauthorized", "network denied"]) {
+  const remoteTag = `${REPOSITORY}:sha-${SHA}`;
+  for (const [message, stdoutMode] of [
+    ["name unknown", "empty"],
+    ["not found", "empty"],
+    ["unauthorized", "empty"],
+    ["network denied", "empty"],
+    [`no such manifest: ${REPOSITORY}:sha-${"f".repeat(40)}`, "empty"],
+    [`registry says no such manifest: ${remoteTag}`, "empty"],
+    [`no such manifest: ${remoteTag} extra`, "empty"],
+    [`no such manifest: ${remoteTag}`, "array"],
+  ]) {
     const directory = temporary("publish-probe-error");
     const env = dockerEnvironment(directory, {
       FAKE_REMOTE_MODE: "error",
       FAKE_MANIFEST_ERROR: message,
+      FAKE_MANIFEST_STDOUT_MODE: stdoutMode,
     });
-    const executable = path.join(directory, "bin/docker");
-    const source = readFileSync(executable, "utf8").replace(
-      "printf 'network denied\\\\n' >&2; exit 1",
-      "printf '%s\\\\n' \"${FAKE_MANIFEST_ERROR}\" >&2; exit 1",
-    );
-    writeFileSync(executable, source);
-    chmodSync(executable, 0o755);
     const result = run("bash", [
       "ci/ci_publish_frontend_image.sh",
       `astock-frontend-ci:${SHA}-test-run`,
