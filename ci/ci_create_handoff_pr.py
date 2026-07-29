@@ -166,27 +166,44 @@ def parent_sha(value: Any) -> str:
     return sha
 
 
-def validate_compare(
-    value: Any,
+def validate_file_rows(rows: Any, seen_paths: set[str]) -> None:
+    if not isinstance(rows, list):
+        raise SafeFailure("branch comparison file row invalid")
+    for row in rows:
+        if not isinstance(row, dict) or not {"filename", "status"} <= set(row):
+            raise SafeFailure("branch comparison file row invalid")
+        if not set(row) <= FILE_KEYS:
+            raise SafeFailure("branch comparison file row invalid")
+        filename = row["filename"]
+        status = row["status"]
+        if not isinstance(filename, str) or status not in FILE_STATUSES or filename in seen_paths:
+            raise SafeFailure("branch comparison file row invalid")
+        for field in ("additions", "deletions", "changes"):
+            if field in row and (not isinstance(row[field], int) or row[field] < 0):
+                raise SafeFailure("branch comparison file row invalid")
+        if "previous_filename" in row:
+            previous_filename = row["previous_filename"]
+            if status != "renamed" or not isinstance(previous_filename, str):
+                raise SafeFailure("branch comparison file row invalid")
+            if previous_filename not in TARGETS:
+                raise SafeFailure("branch changed paths invalid")
+        if filename not in TARGETS:
+            raise SafeFailure("branch changed paths invalid")
+        seen_paths.add(filename)
+
+
+def validate_commit_chain(
+    commits: Any,
     base_sha: str,
     head_sha: str,
-    expected_paths: set[str],
-) -> None:
-    if not isinstance(value, dict):
-        raise SafeFailure("branch comparison invalid")
-    base_commit = value.get("base_commit")
-    commits = value.get("commits")
-    files = value.get("files")
-    if (
-        not isinstance(base_commit, dict)
-        or base_commit.get("sha") != base_sha
-        or not isinstance(commits, list)
-        or not isinstance(files, list)
-    ):
+    *,
+    collect_files: bool,
+) -> set[str]:
+    if not isinstance(commits, list):
         raise SafeFailure("branch comparison drift")
-
     previous = base_sha
     seen_commits: set[str] = set()
+    seen_paths: set[str] = set()
     for row in commits:
         if not isinstance(row, dict):
             raise SafeFailure("branch commit row invalid")
@@ -202,29 +219,100 @@ def validate_compare(
         parent = parent_sha(parents[0])
         if sha == parent or sha == base_sha or sha in seen_commits or parent != previous:
             raise SafeFailure("branch commit chain invalid")
+        if collect_files:
+            if "files" not in row:
+                raise SafeFailure("branch commit row invalid")
+            validate_file_rows(row["files"], seen_paths)
         seen_commits.add(sha)
         previous = sha
     if (head_sha == base_sha and commits) or (head_sha != base_sha and previous != head_sha):
         raise SafeFailure("branch commit chain invalid")
+    return seen_paths
 
+
+def validate_compact_compare(
+    value: dict[str, Any],
+    base_sha: str,
+    head_sha: str,
+    expected_paths: set[str],
+) -> None:
+    if set(value) != {"commits", "total_commits"}:
+        raise SafeFailure("branch comparison drift")
+    commits = value["commits"]
+    total_commits = value["total_commits"]
+    if type(total_commits) is not int or not isinstance(commits, list):
+        raise SafeFailure("branch comparison drift")
+    if total_commits != len(commits):
+        raise SafeFailure("branch comparison drift")
+    if total_commits == 0:
+        if commits or head_sha != base_sha or expected_paths:
+            raise SafeFailure("branch comparison drift")
+        return
+    if head_sha == base_sha:
+        raise SafeFailure("branch comparison drift")
+    commit_by_sha: dict[str, str] = {}
+    response_order: list[str] = []
     seen_paths: set[str] = set()
-    for row in files:
-        if not isinstance(row, dict) or not {"filename", "status"} <= set(row):
-            raise SafeFailure("branch comparison file row invalid")
-        if not set(row) <= FILE_KEYS:
-            raise SafeFailure("branch comparison file row invalid")
-        filename = row["filename"]
-        status = row["status"]
-        if not isinstance(filename, str) or status not in FILE_STATUSES or filename in seen_paths:
-            raise SafeFailure("branch comparison file row invalid")
-        for field in ("additions", "deletions", "changes"):
-            if field in row and (not isinstance(row[field], int) or row[field] < 0):
-                raise SafeFailure("branch comparison file row invalid")
-        if "previous_filename" in row and not isinstance(row["previous_filename"], str):
-            raise SafeFailure("branch comparison file row invalid")
-        if filename not in TARGETS:
-            raise SafeFailure("branch changed paths invalid")
-        seen_paths.add(filename)
+    for row in commits:
+        if not isinstance(row, dict):
+            raise SafeFailure("branch commit row invalid")
+        sha = row.get("sha")
+        parents = row.get("parents")
+        if (
+            not isinstance(sha, str)
+            or not SHA_RE.fullmatch(sha)
+            or not isinstance(parents, list)
+            or len(parents) != 1
+            or "files" not in row
+        ):
+            raise SafeFailure("branch commit row invalid")
+        parent = parent_sha(parents[0])
+        if sha == parent or sha == base_sha or sha in commit_by_sha:
+            raise SafeFailure("branch commit chain invalid")
+        validate_file_rows(row["files"], seen_paths)
+        commit_by_sha[sha] = parent
+        response_order.append(sha)
+    if not response_order or response_order[0] != head_sha:
+        raise SafeFailure("branch commit chain invalid")
+    traversal: list[str] = []
+    visited: set[str] = set()
+    cursor = head_sha
+    while cursor != base_sha:
+        if cursor in visited or cursor not in commit_by_sha:
+            raise SafeFailure("branch commit chain invalid")
+        visited.add(cursor)
+        traversal.append(cursor)
+        cursor = commit_by_sha[cursor]
+    if len(visited) != total_commits or traversal != response_order:
+        raise SafeFailure("branch commit chain invalid")
+    if seen_paths != expected_paths:
+        raise SafeFailure("branch changed paths invalid")
+
+
+def validate_compare(
+    value: Any,
+    base_sha: str,
+    head_sha: str,
+    expected_paths: set[str],
+) -> None:
+    if not isinstance(value, dict):
+        raise SafeFailure("branch comparison invalid")
+    if "base_commit" not in value and "files" not in value:
+        validate_compact_compare(value, base_sha, head_sha, expected_paths)
+        return
+    base_commit = value.get("base_commit")
+    commits = value.get("commits")
+    files = value.get("files")
+    if (
+        not isinstance(base_commit, dict)
+        or base_commit.get("sha") != base_sha
+        or not isinstance(commits, list)
+        or not isinstance(files, list)
+    ):
+        raise SafeFailure("branch comparison drift")
+    validate_commit_chain(commits, base_sha, head_sha, collect_files=False)
+    seen_paths: set[str] = set()
+    validate_file_rows(files, seen_paths)
     if seen_paths != expected_paths:
         raise SafeFailure("branch changed paths invalid")
 

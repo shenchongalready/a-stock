@@ -1302,9 +1302,13 @@ async function startFakeGitea(options = {}) {
     branches: new Map([["master", master]]),
     parents: new Map(),
     filesByCommit: new Map([[master, new Map()]]),
+    filesChangedByCommit: new Map(),
     pulls: [],
     writes: [],
     requests: [],
+    compareTotals: [],
+    compareOrders: [],
+    compareChains: [],
     commitIndex: 11,
     pullCreated: false,
     finalPullObserved: false,
@@ -1319,17 +1323,17 @@ async function startFakeGitea(options = {}) {
       const cycleSha = head === base ? "c".repeat(40) : head;
       return [{ sha: cycleSha, parents: [{ sha: cycleSha }] }];
     }
-    const reversed = [];
+    const headToBase = [];
     const seen = new Set();
     let cursor = head;
     while (cursor !== base) {
       if (!cursor || seen.has(cursor)) break;
       seen.add(cursor);
       const parent = state.parents.get(cursor);
-      reversed.push({ sha: cursor, parents: [{ sha: parent }] });
+      headToBase.push({ sha: cursor, parents: [{ sha: parent }] });
       cursor = parent;
     }
-    let rows = reversed.reverse();
+    let rows = options.compactCompare ? headToBase : [...headToBase].reverse();
     if (options.brokenChain && rows.length) {
       rows[0] = { ...rows[0], parents: [{ sha: "d".repeat(40) }] };
     }
@@ -1338,6 +1342,19 @@ async function startFakeGitea(options = {}) {
         { ...rows[0], parents: [{ sha: rows[1].sha }] },
         { ...rows[1], parents: [{ sha: rows[0].sha }] },
       ];
+    }
+    if (options.threeNodeLoop && rows.length > 2) {
+      rows = [
+        { ...rows[0], parents: [{ sha: rows[2].sha }] },
+        { ...rows[1], parents: [{ sha: rows[0].sha }] },
+        { ...rows[2], parents: [{ sha: rows[1].sha }] },
+      ];
+    }
+    if (options.multiParent && rows.length) {
+      rows[0] = {
+        ...rows[0],
+        parents: [...rows[0].parents, { sha: "d".repeat(40) }],
+      };
     }
     if (options.baseInCommits && rows.length) rows[0] = { ...rows[0], sha: base };
     if (options.wrongOrder) rows = [...rows].reverse();
@@ -1389,8 +1406,10 @@ async function startFakeGitea(options = {}) {
       const next = state.commitIndex.toString(16).padStart(40, "0");
       state.commitIndex += 1;
       const files = snapshot(parent);
+      const status = files.has(filePath) ? "modified" : "added";
       files.set(filePath, data);
       state.filesByCommit.set(next, files);
+      state.filesChangedByCommit.set(next, [{ filename: filePath, status }]);
       state.parents.set(next, parent);
       state.branches.set(body.branch, next);
       state.writes.push(`${request.method} ${filePath}`);
@@ -1419,9 +1438,59 @@ async function startFakeGitea(options = {}) {
         const duplicate = files[0] ?? { filename: TARGET_PATHS[0], status: "added" };
         files.push({ ...duplicate }, { ...duplicate });
       }
+      const commits = compareRows(baseSha, headSha);
+      if (options.compactCompare) {
+        const compactCommits = commits.map((row) => ({
+          ...row,
+          files: (state.filesChangedByCommit.get(row.sha) ?? []).map((file) => ({ ...file })),
+        }));
+        if (options.compactMissingCommitSha && compactCommits.length) {
+          delete compactCommits[0].sha;
+        }
+        if (options.compactMissingCommitParents && compactCommits.length) {
+          delete compactCommits[0].parents;
+        }
+        if (options.compactUnauthorizedPath && compactCommits.length) {
+          compactCommits[0].files.push({ filename: "deploy/escape.yml", status: "added" });
+        }
+        if (options.compactDuplicatePath && compactCommits.length) {
+          const duplicate = compactCommits[0].files[0]
+            ?? { filename: TARGET_PATHS[0], status: "added" };
+          compactCommits[0].files.push({ ...duplicate });
+        }
+        if (options.compactMalformedFile && compactCommits.length) {
+          compactCommits[0].files.push({ filename: TARGET_PATHS[0] });
+        }
+        if (options.compactDangerousPreviousPath && compactCommits[0]?.files.length) {
+          compactCommits[0].files[0] = {
+            ...compactCommits[0].files[0],
+            status: "renamed",
+            previous_filename: "../deploy/escape.yml",
+          };
+        }
+        if (options.compactMissingFiles && compactCommits.length) {
+          delete compactCommits[0].files;
+        }
+        state.compareOrders.push(compactCommits.map((row) => row.sha));
+        state.compareChains.push(compactCommits.map((row) => ({
+          sha: row.sha,
+          parent: row.parents?.[0]?.sha,
+        })));
+        const compact = {
+          commits: compactCommits,
+          total_commits: compactCommits.length + (options.compactTotalDelta ?? 0),
+        };
+        if (options.compactTotalString) compact.total_commits = String(compactCommits.length);
+        state.compareTotals.push(compactCommits.length);
+        if (options.compactTopShape === "missing-total") delete compact.total_commits;
+        if (options.compactTopShape === "missing-commits") delete compact.commits;
+        if (options.compactTopShape === "extra") compact.files = [];
+        response.end(JSON.stringify(compact));
+        return;
+      }
       response.end(JSON.stringify({
         base_commit: { sha: options.badBase ? "c".repeat(40) : master },
-        commits: compareRows(baseSha, headSha),
+        commits,
         files,
       }));
       return;
@@ -1464,8 +1533,16 @@ async function startFakeGitea(options = {}) {
       const sha = state.commitIndex.toString(16).padStart(40, "0");
       state.commitIndex += 1;
       const snapshotFiles = snapshot(parent);
-      for (const [filePath, data] of files) snapshotFiles.set(filePath, data);
+      const changedFiles = [];
+      for (const [filePath, data] of files) {
+        changedFiles.push({
+          filename: filePath,
+          status: snapshotFiles.has(filePath) ? "modified" : "added",
+        });
+        snapshotFiles.set(filePath, data);
+      }
       state.filesByCommit.set(sha, snapshotFiles);
+      state.filesChangedByCommit.set(sha, changedFiles);
       state.parents.set(sha, parent);
       state.branches.set(branch, sha);
       return sha;
@@ -1499,6 +1576,196 @@ function botEnvironment(port, marker) {
     GITHUB_SHA: SHA,
   };
 }
+
+function desiredReleaseFiles(files) {
+  return new Map([
+    [TARGET_PATHS[0], readFileSync(files.release)],
+    [TARGET_PATHS[1], readFileSync(files.handoff)],
+  ]);
+}
+
+test("fake Gitea compact compare 零差异与写后多提交链均严格通过", async () => {
+  const fixture = await startFakeGitea({ compactCompare: true });
+  const directory = temporary("bot-compact-zero-multi");
+  const files = makeRelease(directory);
+  try {
+    const result = await runAsync("python3", [
+      "ci/ci_create_handoff_pr.py",
+      "--release-manifest", files.release,
+      "--handoff-manifest", files.handoff,
+    ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /handoff_status=CREATED/u);
+    assert.deepEqual(fixture.state.compareTotals, [0, 2]);
+    assert.equal(fixture.state.writes.length, 2);
+    assert.equal(fixture.state.pulls.length, 1);
+
+    const second = await runAsync("python3", [
+      "ci/ci_create_handoff_pr.py",
+      "--release-manifest", files.release,
+      "--handoff-manifest", files.handoff,
+    ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /handoff_status=REUSED/u);
+    assert.match(second.stdout, /handoff_writes=0/u);
+    assert.deepEqual(fixture.state.compareTotals, [0, 2, 2, 2]);
+    assert.equal(fixture.state.writes.length, 2);
+    assert.equal(fixture.state.pulls.length, 1);
+  } finally {
+    fixture.server.close();
+  }
+});
+
+test("fake Gitea compact compare 合法单提交链可零写复用", async () => {
+  const fixture = await startFakeGitea({ compactCompare: true });
+  const directory = temporary("bot-compact-single");
+  const files = makeRelease(directory);
+  const branch = `bot/frontend-release/${SHA}`;
+  fixture.seedBranch(branch, desiredReleaseFiles(files));
+  try {
+    const result = await runAsync("python3", [
+      "ci/ci_create_handoff_pr.py",
+      "--release-manifest", files.release,
+      "--handoff-manifest", files.handoff,
+    ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /handoff_writes=0/u);
+    assert.deepEqual(fixture.state.compareTotals, [1, 1]);
+    assert.equal(fixture.state.writes.length, 0);
+    assert.equal(fixture.state.pulls.length, 1);
+  } finally {
+    fixture.server.close();
+  }
+});
+
+test("fake Gitea compact compare 严格接受真实三提交 head 到 base 顺序", async () => {
+  const fixture = await startFakeGitea({ compactCompare: true });
+  const directory = temporary("bot-compact-three");
+  const files = makeRelease(directory);
+  const branch = `bot/frontend-release/${SHA}`;
+  const grandparent = fixture.seedBranch(
+    branch,
+    new Map([[TARGET_PATHS[0], readFileSync(files.release)]]),
+  );
+  const parent = fixture.seedBranch(
+    branch,
+    new Map([[TARGET_PATHS[1], readFileSync(files.handoff)]]),
+  );
+  const head = fixture.seedBranch(branch);
+  try {
+    const result = await runAsync("python3", [
+      "ci/ci_create_handoff_pr.py",
+      "--release-manifest", files.release,
+      "--handoff-manifest", files.handoff,
+    ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /handoff_writes=0/u);
+    assert.deepEqual(fixture.state.compareOrders, [
+      [head, parent, grandparent],
+      [head, parent, grandparent],
+    ]);
+    const realShape = [
+      { sha: head, parent },
+      { sha: parent, parent: grandparent },
+      { sha: grandparent, parent: "a".repeat(40) },
+    ];
+    assert.deepEqual(fixture.state.compareChains, [realShape, realShape]);
+    assert.deepEqual(fixture.state.compareTotals, [3, 3]);
+    assert.equal(fixture.state.writes.length, 0);
+    assert.equal(fixture.state.pulls.length, 1);
+  } finally {
+    fixture.server.close();
+  }
+});
+
+for (const [name, options] of [
+  ["缺 total_commits", { compactTopShape: "missing-total" }],
+  ["缺 commits", { compactTopShape: "missing-commits" }],
+  ["额外顶层字段", { compactTopShape: "extra" }],
+  ["total 数量不符", { compactTotalDelta: 1 }],
+  ["total 类型错误", { compactTotalString: true }],
+]) {
+  test(`fake Gitea compact compare ${name}时写前 fail closed`, async () => {
+    const fixture = await startFakeGitea({ compactCompare: true, ...options });
+    const directory = temporary("bot-compact-shape");
+    const files = makeRelease(directory);
+    try {
+      const result = await runAsync("python3", [
+        "ci/ci_create_handoff_pr.py",
+        "--release-manifest", files.release,
+        "--handoff-manifest", files.handoff,
+      ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /branch comparison drift/u);
+      assert.equal(fixture.state.writes.length, 0);
+      assert.equal(fixture.state.pulls.length, 0);
+    } finally {
+      fixture.server.close();
+    }
+  });
+}
+
+for (const [name, options, pattern, commits] of [
+  ["多父", { multiParent: true }, /commit row invalid/u, 2],
+  ["self-parent", { selfParent: true }, /commit chain invalid/u, 2],
+  ["二节点闭环", { closedLoop: true }, /commit chain invalid/u, 2],
+  ["三节点闭环", { threeNodeLoop: true }, /commit chain invalid/u, 3],
+  ["base 进入提交集", { baseInCommits: true }, /commit chain invalid/u, 2],
+  ["断链", { brokenChain: true }, /commit chain invalid/u, 2],
+  ["乱序", { wrongOrder: true }, /commit chain invalid/u, 2],
+  ["重复 SHA", { duplicateCommit: true }, /commit chain invalid/u, 2],
+  ["缺提交 SHA", { compactMissingCommitSha: true }, /commit row invalid/u, 2],
+  ["缺提交 parents", { compactMissingCommitParents: true }, /commit row invalid/u, 2],
+  ["缺逐提交 files", { compactMissingFiles: true }, /commit row invalid/u, 2],
+  ["重复路径", { compactDuplicatePath: true }, /file row invalid/u, 2],
+  ["畸形路径行", { compactMalformedFile: true }, /file row invalid/u, 2],
+  ["越权危险路径", { compactUnauthorizedPath: true }, /changed paths invalid/u, 2],
+  ["危险 previous path", { compactDangerousPreviousPath: true }, /changed paths invalid/u, 2],
+]) {
+  test(`fake Gitea compact compare ${name}证明 fail closed`, async () => {
+    const fixture = await startFakeGitea({ compactCompare: true, ...options });
+    const directory = temporary("bot-compact-proof");
+    const files = makeRelease(directory);
+    const branch = `bot/frontend-release/${SHA}`;
+    fixture.seedBranch(branch, new Map([[TARGET_PATHS[0], readFileSync(files.release)]]));
+    fixture.seedBranch(branch, new Map([[TARGET_PATHS[1], readFileSync(files.handoff)]]));
+    if (commits === 3) fixture.seedBranch(branch);
+    try {
+      const result = await runAsync("python3", [
+        "ci/ci_create_handoff_pr.py",
+        "--release-manifest", files.release,
+        "--handoff-manifest", files.handoff,
+      ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, pattern);
+      assert.equal(fixture.state.writes.length, 0);
+      assert.equal(fixture.state.pulls.length, 0);
+    } finally {
+      fixture.server.close();
+    }
+  });
+}
+
+test("fake Gitea compact compare 写后 master 漂移阻断 PR", async () => {
+  const fixture = await startFakeGitea({
+    compactCompare: true,
+    masterDriftAfterWrite: true,
+  });
+  const directory = temporary("bot-compact-master-drift");
+  const files = makeRelease(directory);
+  try {
+    const result = await runAsync("python3", [
+      "ci/ci_create_handoff_pr.py",
+      "--release-manifest", files.release,
+      "--handoff-manifest", files.handoff,
+    ], { env: botEnvironment(fixture.port, ["bot", "marker"].join("-")) });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /target master drift/u);
+    assert.equal(fixture.state.pulls.length, 0);
+  } finally {
+    fixture.server.close();
+  }
+});
 
 test("fake Gitea 首次 POST、同 SHA 零写并复用中文 PR", async () => {
   const fixture = await startFakeGitea();
