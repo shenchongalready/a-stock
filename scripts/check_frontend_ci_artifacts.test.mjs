@@ -90,15 +90,28 @@ test("两个 workflow 是可解析 JSON/YAML 且 checkout 固定本地完整 SHA
   }
 });
 
-test("PR workflow 无 secrets、login、push 与 handoff，稳定 frontend-required 始终运行", () => {
+test("PR workflow 三类门共用 selector 且只有 application 可构建镜像", () => {
   const workflow = JSON.parse(readFileSync(path.join(ROOT, ".gitea/workflows/frontend-ci.yml"), "utf8"));
   const serialized = JSON.stringify(workflow);
   assert.deepEqual(Object.keys(workflow.on), ["pull_request", "workflow_dispatch"]);
   assert.doesNotMatch(serialized, /secrets\.|docker login|docker push|handoff_pr/u);
+  assert.match(workflow.jobs.changes.steps[1].run, /ci_select_frontend_changes\.sh/u);
+  assert.match(workflow.jobs.changes.steps[1].run, /--workflow-dispatch/u);
+  assert.deepEqual(
+    Object.keys(workflow.jobs.changes.outputs).sort(),
+    ["base_sha", "impact", "source_sha"],
+  );
+  for (const impact of ["docs", "governance"]) {
+    const job = workflow.jobs[impact];
+    assert.match(job.if, new RegExp(`impact == '${impact}'`, "u"));
+    assert.match(JSON.stringify(job), /ci_frontend_governance_gate\.sh/u);
+    assert.doesNotMatch(JSON.stringify(job), /npm ci|ci_frontend_gate|ci_build_frontend_image|docker/u);
+  }
   assert.equal(
     workflow.jobs.frontend.steps[0].with.ref,
     "${{ needs.changes.outputs.source_sha }}",
   );
+  assert.match(workflow.jobs.frontend.if, /impact == 'application'/u);
   const cleanup = workflow.jobs.frontend.steps.find((step) => step.name === "清理本轮镜像");
   assert.equal(
     cleanup.run,
@@ -106,10 +119,13 @@ test("PR workflow 无 secrets、login、push 与 handoff，稳定 frontend-requi
   );
   assert.doesNotMatch(cleanup.run, /docker image rm|\|\| true|\/dev\/null/u);
   assert.equal(workflow.jobs["frontend-required"].if, "${{ always() }}");
-  assert.match(workflow.jobs["frontend-required"].steps[0].run, /docs.*selected.*result/su);
+  assert.deepEqual(
+    workflow.jobs["frontend-required"].needs,
+    ["changes", "docs", "governance", "frontend"],
+  );
 });
 
-test("publish workflow 仅 master、同 SHA 串行且 secret 只进入对应步骤", () => {
+test("publish workflow 与 PR 共用 selector，轻量级别零发布入口", () => {
   const workflow = JSON.parse(readFileSync(path.join(ROOT, ".gitea/workflows/frontend-publish.yml"), "utf8"));
   assert.deepEqual(workflow.on.push.branches, ["master"]);
   assert.equal(workflow.concurrency.group, "frontend-publish-${{ github.sha }}");
@@ -119,7 +135,15 @@ test("publish workflow 仅 master、同 SHA 串行且 secret 只进入对应步�
   assert.equal(workflow.jobs.changes.steps[0].with.ref, "${{ github.sha }}");
   assert.equal(workflow.jobs.publish.steps[0].with.ref, "${{ github.sha }}");
   assert.match(workflow.jobs.changes.steps[1].run, /github\.event\.before/u);
-  assert.match(workflow.jobs.changes.steps[1].run, /workflow_dispatch[\s\S]*frontend=true/u);
+  assert.match(workflow.jobs.changes.steps[1].run, /ci_select_frontend_changes\.sh/u);
+  assert.match(workflow.jobs.changes.steps[1].run, /--workflow-dispatch/u);
+  for (const impact of ["docs", "governance"]) {
+    const job = workflow.jobs[impact];
+    assert.match(job.if, new RegExp(`impact == '${impact}'`, "u"));
+    assert.match(JSON.stringify(job), /ci_frontend_governance_gate\.sh/u);
+    assert.doesNotMatch(JSON.stringify(job), /npm ci|ci_frontend_gate|ci_build_frontend_image|secrets\.|handoff/u);
+  }
+  assert.match(workflow.jobs.publish.if, /impact == 'application'/u);
   const steps = workflow.jobs.publish.steps;
   const secretSteps = steps.filter((step) => JSON.stringify(step).includes("secrets."));
   assert.deepEqual(secretSteps.map((step) => step.name), [
@@ -131,56 +155,152 @@ test("publish workflow 仅 master、同 SHA 串行且 secret 只进入对应步�
   assert.doesNotMatch(cleanup.run, /docker image rm/u);
 });
 
-function initFixtureRepo() {
+function requiredResult({ impact, changes = "success", docs = "skipped",
+  governance = "skipped", application = "skipped" }) {
+  const workflow = JSON.parse(readFileSync(path.join(ROOT, ".gitea/workflows/frontend-ci.yml"), "utf8"));
+  let script = workflow.jobs["frontend-required"].steps[0].run;
+  for (const [expression, value] of [
+    ["${{ needs.changes.outputs.impact }}", impact],
+    ["${{ needs.changes.result }}", changes],
+    ["${{ needs.docs.result }}", docs],
+    ["${{ needs.governance.result }}", governance],
+    ["${{ needs.frontend.result }}", application],
+  ]) {
+    script = script.split(expression).join(value);
+  }
+  return run("bash", ["-c", script]);
+}
+
+test("frontend-required 仅接受 selector 与对应门完整成功", () => {
+  for (const state of [
+    { impact: "docs", docs: "success" },
+    { impact: "governance", governance: "success" },
+    { impact: "application", application: "success" },
+  ]) {
+    expectPass(requiredResult(state));
+  }
+  for (const status of ["skipped", "failure", "cancelled", "pending", ""]) {
+    assert.notEqual(requiredResult({ impact: "docs", docs: status }).status, 0);
+    assert.notEqual(requiredResult({ impact: "governance", governance: status }).status, 0);
+    assert.notEqual(requiredResult({ impact: "application", application: status }).status, 0);
+  }
+  assert.notEqual(requiredResult({ impact: "docs", changes: "failure", docs: "success" }).status, 0);
+  assert.notEqual(requiredResult({ impact: "unknown" }).status, 0);
+  assert.notEqual(requiredResult({ impact: "docs", docs: "success", governance: "success" }).status, 0);
+});
+
+function initFixtureRepo(initialFiles = new Map()) {
   const directory = temporary("changes");
   expectPass(run("git", ["init", "-q"], { cwd: directory }));
   expectPass(run("git", ["config", "user.name", "fixture"], { cwd: directory }));
   expectPass(run("git", ["config", "user.email", "fixture@example.invalid"], { cwd: directory }));
   writeFileSync(path.join(directory, "README.md"), "one\n");
-  expectPass(run("git", ["add", "README.md"], { cwd: directory }));
+  for (const [file, content] of initialFiles) {
+    const target = path.join(directory, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+  expectPass(run("git", ["add", "-A"], { cwd: directory }));
   expectPass(run("git", ["commit", "-qm", "base"], { cwd: directory }));
   const base = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
   return { directory, base };
 }
 
-function selectionFor(file) {
-  const { directory, base } = initFixtureRepo();
+function selectRange(directory, base, head, options = {}) {
+  return run("bash", [path.join(ROOT, "ci/ci_select_frontend_changes.sh"), base, head], {
+    cwd: directory,
+    env: options.env,
+  });
+}
+
+function selectionFor(file, action = "add") {
+  const initial = action === "add" ? new Map() : new Map([[file, "before\n"]]);
+  const { directory, base } = initFixtureRepo(initial);
   const target = path.join(directory, file);
-  mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, "changed\n");
-  expectPass(run("git", ["add", file], { cwd: directory }));
+  if (action === "delete") rmSync(target);
+  else {
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, "changed\n");
+  }
+  expectPass(run("git", ["add", "-A", "--", file], { cwd: directory }));
   expectPass(run("git", ["commit", "-qm", "head"], { cwd: directory }));
   const head = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
-  const result = run("bash", [path.join(ROOT, "ci/ci_select_frontend_changes.sh"), base, head], {
-    cwd: directory,
-  });
+  const result = selectRange(directory, base, head);
   expectPass(result);
   return result.stdout;
 }
 
-test("docs-only 只接受精确文档集合", () => {
-  assert.match(selectionFor("docs/note.md"), /docs_only=true\nfrontend=false/u);
-  assert.match(selectionFor("NOTICE"), /docs_only=true\nfrontend=false/u);
-});
+function selectionForFiles(files) {
+  const { directory, base } = initFixtureRepo();
+  for (const file of files) {
+    const target = path.join(directory, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, "changed\n");
+  }
+  expectPass(run("git", ["add", "-A"], { cwd: directory }));
+  expectPass(run("git", ["commit", "-qm", "head"], { cwd: directory }));
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
+  const result = selectRange(directory, base, head);
+  expectPass(result);
+  return result.stdout;
+}
 
-for (const file of [
-  "src/main.tsx",
-  "contracts/backend/api-route-manifest.json",
-  "Dockerfile",
-  "Caddyfile",
-  "package.json",
-  "package-lock.json",
-  "ci/helper.sh",
-  ".gitea/workflows/check.yml",
-  "e2e/check.spec.ts",
-  "public/icon.svg",
-  "design/reference/demo.js",
-  "scripts/check.mjs",
+for (const [impact, files] of [
+  ["docs", ["docs/note.md", "LICENSE", "NOTICE"]],
+  ["governance", [
+    "AGENTS.md",
+    "agents/developer-b.md",
+    "README.md",
+    ".gitea/issue_template/feature.md",
+    ".gitea/pull_request_template.md",
+    "docs/CODE-STANDARDS.md",
+    "scripts/check_repository_policy.mjs",
+    "scripts/check_repository_policy.test.mjs",
+  ]],
+  ["application", [
+    "src/main.tsx",
+    "contracts/backend/api-route-manifest.json",
+    "package.json",
+    "package-lock.json",
+    "Dockerfile",
+    "Makefile",
+    "ci/ci_select_frontend_changes.sh",
+    ".gitea/workflows/frontend-ci.yml",
+    "e2e/check.spec.ts",
+    "public/icon.svg",
+    "unknown/new-surface.txt",
+  ]],
 ]) {
-  test(`${file} 必须选择 frontend Gate`, () => {
-    assert.match(selectionFor(file), /docs_only=false\nfrontend=true/u);
+  test(`${impact} 路径矩阵精确分类`, () => {
+    for (const file of files) assert.match(selectionFor(file), new RegExp(`impact=${impact}\\n`, "u"));
   });
 }
+
+test("三类混合范围按 application > governance > docs 提升", () => {
+  assert.match(selectionForFiles(["docs/note.md", "AGENTS.md"]), /impact=governance/u);
+  assert.match(selectionForFiles(["AGENTS.md", "src/main.tsx"]), /impact=application/u);
+  assert.match(selectionForFiles(["docs/note.md", "unknown/new.txt"]), /impact=application/u);
+});
+
+test("A/M/D 与空格 Unicode 控制字符路径保持 NUL-safe", () => {
+  assert.match(selectionFor("docs/新增 文件.md", "add"), /impact=docs/u);
+  assert.match(selectionFor(".gitea/issue_template/规范\t模板\n一.md", "modify"), /impact=governance/u);
+  assert.match(selectionFor("src/删除 文件.ts", "delete"), /impact=application/u);
+});
+
+test("rename 同时分类新旧路径且取较高影响级别", () => {
+  const oldFile = "docs/old note.md";
+  const newFile = "agents/新 规则.md";
+  const { directory, base } = initFixtureRepo(new Map([[oldFile, "same\n"]]));
+  mkdirSync(path.join(directory, "agents"), { recursive: true });
+  expectPass(run("git", ["mv", "--", oldFile, newFile], { cwd: directory }));
+  expectPass(run("git", ["commit", "-qm", "rename"], { cwd: directory }));
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
+  const result = selectRange(directory, base, head);
+  expectPass(result);
+  assert.match(result.stdout, /impact=governance/u);
+  assert.match(result.stdout, /changed_count=2/u);
+});
 
 test("change selector 对坏 SHA fail closed", () => {
   const result = run("bash", ["ci/ci_select_frontend_changes.sh", "bad", SHA]);
@@ -207,7 +327,40 @@ test("change selector 对缺提交与非祖先范围 fail closed", () => {
   );
 });
 
-test("push 整段范围含源码时即使末提交仅文档仍选择发布", () => {
+test("空范围与 Git diff 查询失败均 fail closed", () => {
+  const { directory, base } = initFixtureRepo();
+  expectFail(selectRange(directory, base, base), /empty change range/u);
+  const fakeBin = temporary("selector-git-failure");
+  const executable = path.join(fakeBin, "git");
+  writeFileSync(executable, `#!/usr/bin/env bash
+if [[ "\${1:-}" == diff ]]; then exit 77; fi
+exec /usr/bin/git "$@"
+`);
+  chmodSync(executable, 0o755);
+  mkdirSync(path.join(directory, "docs"), { recursive: true });
+  writeFileSync(path.join(directory, "docs/note.md"), "changed\n");
+  expectPass(run("git", ["add", "docs/note.md"], { cwd: directory }));
+  expectPass(run("git", ["commit", "-qm", "head"], { cwd: directory }));
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
+  expectFail(
+    selectRange(directory, base, head, { env: { PATH: `${fakeBin}:${process.env.PATH}` } }),
+    /Git diff query failed/u,
+  );
+});
+
+test("workflow_dispatch 通过同一 selector 固定为 application", () => {
+  const { directory, base } = initFixtureRepo();
+  const result = run("bash", [
+    path.join(ROOT, "ci/ci_select_frontend_changes.sh"),
+    "--workflow-dispatch",
+    base,
+  ], { cwd: directory });
+  expectPass(result);
+  assert.match(result.stdout, /impact=application/u);
+  assert.match(result.stdout, /base_sha=.*\nsource_sha=/u);
+});
+
+test("push 整段范围含应用时即使末提交仅文档仍选择 application", () => {
   const { directory, base } = initFixtureRepo();
   writeFileSync(path.join(directory, "src.ts"), "source\n");
   expectPass(run("git", ["add", "src.ts"], { cwd: directory }));
@@ -223,7 +376,73 @@ test("push 整段范围含源码时即使末提交仅文档仍选择发布", () 
     { cwd: directory },
   );
   expectPass(result);
-  assert.match(result.stdout, /docs_only=false\nfrontend=true/u);
+  assert.match(result.stdout, /impact=application/u);
+});
+
+function installRecordedTool(directory, name, body = "exit 0") {
+  const executable = path.join(directory, name);
+  writeFileSync(executable, `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' '${name} '"$*" >>"$CI_IMPACT_CALL_LOG"
+${body}
+`);
+  chmodSync(executable, 0o755);
+}
+
+function lightGateFor(impact, detached = false) {
+  const file = impact === "docs" ? "docs/note.md" : "AGENTS.md";
+  const { directory, base } = initFixtureRepo();
+  const target = path.join(directory, file);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, "changed\n");
+  expectPass(run("git", ["add", file], { cwd: directory }));
+  expectPass(run("git", ["commit", "-qm", impact], { cwd: directory }));
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
+  if (detached) expectPass(run("git", ["checkout", "-q", "--detach", head], { cwd: directory }));
+
+  const fakeBin = temporary(`impact-${impact}`);
+  const log = path.join(fakeBin, "calls");
+  writeFileSync(log, "");
+  installRecordedTool(
+    fakeBin,
+    "node",
+    'if [[ "${1:-}" == -p ]]; then printf "22.17.0\\n"; fi',
+  );
+  installRecordedTool(
+    fakeBin,
+    "npm",
+    'if [[ "${1:-}" == --version ]]; then printf "11.16.0\\n"; fi',
+  );
+  for (const name of ["make", "docker", "curl", "ssh", "python3"]) {
+    installRecordedTool(fakeBin, name);
+  }
+  const result = run("bash", [
+    path.join(ROOT, "ci/ci_frontend_governance_gate.sh"),
+    impact,
+    base,
+    head,
+  ], {
+    cwd: directory,
+    env: {
+      CI_IMPACT_CALL_LOG: log,
+      PATH: `${fakeBin}:${process.env.PATH}`,
+    },
+  });
+  return { calls: readFileSync(log, "utf8"), result };
+}
+
+test("docs 门只执行 snapshot/path policy 与 diff check，零发布副作用", () => {
+  const { calls, result } = lightGateFor("docs", true);
+  expectPass(result);
+  assert.match(calls, /node scripts\/check_repository_policy\.mjs --allow-detached-head/u);
+  assert.doesNotMatch(calls, /make |npm ci|docker |curl |ssh |python3 /u);
+});
+
+test("governance 门执行完整 policy 且禁止 npm ci 与发布副作用", () => {
+  const { calls, result } = lightGateFor("governance", true);
+  expectPass(result);
+  assert.match(calls, /make policy POLICY_ARGS=--allow-detached-head/u);
+  assert.doesNotMatch(calls, /npm ci|docker |curl |ssh |python3 /u);
 });
 
 test("release/handoff manifest canonical、精确且绑定 digest", () => {
@@ -2153,6 +2372,7 @@ test("全部 shell/Python 语法通过且工具链常量精确", () => {
   for (const script of [
     "ci/ci_select_frontend_changes.sh",
     "ci/ci_frontend_gate.sh",
+    "ci/ci_frontend_governance_gate.sh",
     "ci/ci_build_frontend_image.sh",
     "ci/ci_cleanup_frontend_image.sh",
     "ci/ci_publish_frontend_image.sh",
@@ -2173,10 +2393,18 @@ test("全部 shell/Python 语法通过且工具链常量精确", () => {
     readFileSync(path.join(ROOT, "ci/ci_frontend_gate.sh"), "utf8"),
   ].join("\n");
   const gate = readFileSync(path.join(ROOT, "ci/ci_frontend_gate.sh"), "utf8");
+  const governanceGate = readFileSync(
+    path.join(ROOT, "ci/ci_frontend_governance_gate.sh"),
+    "utf8",
+  );
   assert.ok(gate.indexOf("export PYTHONDONTWRITEBYTECODE=1") < gate.indexOf("npm ci"));
   assert.ok(gate.indexOf("npm ci") < gate.indexOf("make policy"));
   assert.ok(gate.indexOf("make policy") < gate.indexOf("npm run gate"));
   assert.match(gate, /git branch --show-current[\s\S]*POLICY_ARGS=--allow-detached-head/u);
+  assert.doesNotMatch(governanceGate, /npm ci|docker|curl|ssh|ci_create_handoff/u);
+  assert.match(governanceGate, /node scripts\/check_repository_policy\.mjs/u);
+  assert.match(governanceGate, /make policy/u);
+  assert.match(governanceGate, /git diff --check/u);
   assert.match(combined, /22\.17\.0/u);
   assert.match(combined, /11\.16\.0/u);
   assert.match(readFileSync(path.join(ROOT, "Dockerfile"), "utf8"), /caddy:2\.10\.0-alpine/u);

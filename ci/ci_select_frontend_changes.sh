@@ -1,43 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-base_sha="${1:-}"
-head_sha="${2:-}"
 output_file="${GITHUB_OUTPUT:-}"
+impact="docs"
+changed_count=0
 
 die() {
-  printf 'frontend change selection: %s\n' "$1" >&2
+  printf 'frontend impact selection: %s\n' "$1" >&2
   exit 1
 }
 
-[[ "$base_sha" =~ ^[0-9a-f]{40}$ ]] || die "invalid base SHA"
-[[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || die "invalid head SHA"
-git cat-file -e "${base_sha}^{commit}" 2>/dev/null || die "base commit missing"
-git cat-file -e "${head_sha}^{commit}" 2>/dev/null || die "head commit missing"
-git merge-base --is-ancestor "$base_sha" "$head_sha" 2>/dev/null \
-  || die "base is not an ancestor of head"
-
-changed=()
-while IFS= read -r -d '' file; do
-  changed[${#changed[@]}]="$file"
-done < <(git diff --name-only -z "$base_sha" "$head_sha")
-docs_only=true
-frontend=false
-
-for file in "${changed[@]}"; do
-  case "$file" in
-    docs/*|AGENTS.md|README.md|LICENSE|LICENSE.*|NOTICE)
-      ;;
-    *)
-      docs_only=false
-      frontend=true
-      ;;
-  esac
-done
-
-if ((${#changed[@]} == 0)); then
-  docs_only=false
-fi
+require_commit() {
+  local name="$1"
+  local sha="$2"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "invalid ${name} SHA"
+  git cat-file -e "${sha}^{commit}" 2>/dev/null || die "${name} commit missing"
+}
 
 emit() {
   printf '%s=%s\n' "$1" "$2"
@@ -46,7 +24,81 @@ emit() {
   fi
 }
 
-emit "docs_only" "$docs_only"
-emit "frontend" "$frontend"
-emit "changed_count" "${#changed[@]}"
+raise_impact() {
+  local file="$1"
+  local candidate
+  case "$file" in
+    docs/CODE-STANDARDS.md|AGENTS.md|README.md|agents/*|\
+      .gitea/issue_template/*|.gitea/pull_request_template.md|\
+      scripts/check_repository_policy.mjs|scripts/check_repository_policy.test.mjs)
+      candidate="governance"
+      ;;
+    docs/*|LICENSE|NOTICE)
+      candidate="docs"
+      ;;
+    *)
+      candidate="application"
+      ;;
+  esac
+  if [[ "$candidate" == "application" || "$impact" == "application" ]]; then
+    impact="application"
+  elif [[ "$candidate" == "governance" ]]; then
+    impact="governance"
+  fi
+}
+
+record_path() {
+  changed_count=$((changed_count + 1))
+  raise_impact "$1"
+}
+
+if [[ "${1:-}" == "--workflow-dispatch" ]]; then
+  [[ $# == 2 ]] || die "workflow dispatch arguments invalid"
+  head_sha="$2"
+  require_commit "head" "$head_sha"
+  emit "impact" "application"
+  emit "changed_count" "0"
+  emit "base_sha" "$head_sha"
+  emit "source_sha" "$head_sha"
+  exit 0
+fi
+
+[[ $# == 2 ]] || die "expected base and head SHA"
+base_sha="$1"
+head_sha="$2"
+require_commit "base" "$base_sha"
+require_commit "head" "$head_sha"
+git merge-base --is-ancestor "$base_sha" "$head_sha" 2>/dev/null \
+  || die "base is not an ancestor of head"
+
+diff_file="$(mktemp "${TMPDIR:-/tmp}/astock-frontend-impact.XXXXXX")" \
+  || die "temporary file creation failed"
+trap 'rm -f "$diff_file"' EXIT
+chmod 600 "$diff_file"
+if ! git diff --name-status -z --find-renames "$base_sha" "$head_sha" >"$diff_file"; then
+  die "Git diff query failed"
+fi
+
+while IFS= read -r -d '' status <&3; do
+  case "$status" in
+    A|M|D|T|U|X|B)
+      IFS= read -r -d '' file <&3 || die "diff entry truncated"
+      record_path "$file"
+      ;;
+    R[0-9]*|C[0-9]*)
+      IFS= read -r -d '' old_file <&3 || die "rename source missing"
+      IFS= read -r -d '' new_file <&3 || die "rename target missing"
+      record_path "$old_file"
+      record_path "$new_file"
+      ;;
+    *)
+      die "unsupported Git diff status"
+      ;;
+  esac
+done 3<"$diff_file"
+
+((changed_count > 0)) || die "empty change range"
+emit "impact" "$impact"
+emit "changed_count" "$changed_count"
+emit "base_sha" "$base_sha"
 emit "source_sha" "$head_sha"

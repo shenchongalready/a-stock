@@ -9,8 +9,8 @@
     "changes": {
       "runs-on": "a-stock-ci",
       "outputs": {
-        "docs_only": "${{ steps.select.outputs.docs_only }}",
-        "frontend": "${{ steps.select.outputs.frontend }}",
+        "impact": "${{ steps.select.outputs.impact }}",
+        "base_sha": "${{ steps.select.outputs.base_sha }}",
         "source_sha": "${{ steps.select.outputs.source_sha }}"
       },
       "steps": [
@@ -24,15 +24,55 @@
         },
         {
           "id": "select",
-          "name": "选择前端变更",
+          "name": "选择前端影响级别",
           "shell": "bash",
-          "run": "base='${{ github.event.pull_request.base.sha }}'\nhead='${{ github.event.pull_request.head.sha }}'\nif [[ ! \"$base\" =~ ^[0-9a-f]{40}$ ]]; then base=\"$(git rev-parse HEAD^)\"; fi\nif [[ ! \"$head\" =~ ^[0-9a-f]{40}$ ]]; then head=\"$(git rev-parse HEAD)\"; fi\nci/ci_select_frontend_changes.sh \"$base\" \"$head\""
+          "run": "event='${{ github.event_name }}'\nhead='${{ github.event.pull_request.head.sha || github.sha }}'\nif [[ \"$event\" == workflow_dispatch ]]; then\n  ci/ci_select_frontend_changes.sh --workflow-dispatch \"$head\"\nelse\n  base='${{ github.event.pull_request.base.sha }}'\n  ci/ci_select_frontend_changes.sh \"$base\" \"$head\"\nfi"
+        }
+      ]
+    },
+    "docs": {
+      "needs": ["changes"],
+      "if": "${{ needs.changes.outputs.impact == 'docs' }}",
+      "runs-on": "a-stock-ci",
+      "steps": [
+        {
+          "uses": "https://git.a-stock.cc/a-stock/actions-checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "fetch-depth": 0,
+            "persist-credentials": false,
+            "ref": "${{ needs.changes.outputs.source_sha }}"
+          }
+        },
+        {
+          "name": "文档仓库策略门",
+          "shell": "bash",
+          "run": "ci/ci_frontend_governance_gate.sh docs '${{ needs.changes.outputs.base_sha }}' '${{ needs.changes.outputs.source_sha }}'"
+        }
+      ]
+    },
+    "governance": {
+      "needs": ["changes"],
+      "if": "${{ needs.changes.outputs.impact == 'governance' }}",
+      "runs-on": "a-stock-ci",
+      "steps": [
+        {
+          "uses": "https://git.a-stock.cc/a-stock/actions-checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "fetch-depth": 0,
+            "persist-credentials": false,
+            "ref": "${{ needs.changes.outputs.source_sha }}"
+          }
+        },
+        {
+          "name": "完整治理策略门",
+          "shell": "bash",
+          "run": "ci/ci_frontend_governance_gate.sh governance '${{ needs.changes.outputs.base_sha }}' '${{ needs.changes.outputs.source_sha }}'"
         }
       ]
     },
     "frontend": {
       "needs": ["changes"],
-      "if": "${{ needs.changes.outputs.frontend == 'true' }}",
+      "if": "${{ needs.changes.outputs.impact == 'application' }}",
       "runs-on": "a-stock-ci",
       "env": {
         "NPM_CONFIG_CACHE": "/opt/a-stock-npm-cache",
@@ -62,14 +102,14 @@
       ]
     },
     "frontend-required": {
-      "needs": ["changes", "frontend"],
+      "needs": ["changes", "docs", "governance", "frontend"],
       "if": "${{ always() }}",
       "runs-on": "a-stock-ci",
       "steps": [
         {
           "name": "稳定 required check",
           "shell": "bash",
-          "run": "docs='${{ needs.changes.outputs.docs_only }}'\nselected='${{ needs.changes.outputs.frontend }}'\nresult='${{ needs.frontend.result }}'\nif [[ \"$docs\" == true && \"$selected\" == false ]]; then exit 0; fi\n[[ \"$selected\" == true && \"$result\" == success ]]"
+          "run": "impact='${{ needs.changes.outputs.impact }}'\nchanges='${{ needs.changes.result }}'\ndocs='${{ needs.docs.result }}'\ngovernance='${{ needs.governance.result }}'\napplication='${{ needs.frontend.result }}'\n[[ \"$changes\" == success ]] || exit 1\ncase \"$impact\" in\n  docs) [[ \"$docs\" == success && \"$governance\" == skipped && \"$application\" == skipped ]] ;;\n  governance) [[ \"$docs\" == skipped && \"$governance\" == success && \"$application\" == skipped ]] ;;\n  application) [[ \"$docs\" == skipped && \"$governance\" == skipped && \"$application\" == success ]] ;;\n  *) exit 1 ;;\nesac"
         }
       ]
     }

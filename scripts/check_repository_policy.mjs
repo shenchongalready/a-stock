@@ -27,6 +27,7 @@ const APPROVED_FRONTEND_CI_PATHS = Object.freeze([
   "ci/ci_cleanup_frontend_image.sh",
   "ci/ci_create_handoff_pr.py",
   "ci/ci_frontend_gate.sh",
+  "ci/ci_frontend_governance_gate.sh",
   "ci/ci_publish_frontend_image.sh",
   "ci/ci_select_frontend_changes.sh",
   "ci/frontend_handoff_manifest.py",

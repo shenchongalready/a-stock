@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import eslintConfig, { GLOBAL_IGNORES } from "../eslint.config.js";
 import {
   collectRepositorySnapshot,
   decodePolicyText,
@@ -43,6 +43,28 @@ const APPROVED_GLOBAL_IGNORES = Object.freeze([
   "*.config.js",
   "**/*.timestamp-*.mjs",
 ]);
+const ESLINT_CONFIG_SOURCE = readFileSync(path.join(ROOT, "eslint.config.js"), "utf8");
+
+function readConfiguredGlobalIgnores(source) {
+  const prefix = "export const GLOBAL_IGNORES = Object.freeze([";
+  const start = source.indexOf(prefix);
+  const end = source.indexOf("\n]);", start + prefix.length);
+  assert.ok(start >= 0 && end > start, "GLOBAL_IGNORES declaration missing");
+  const literals = source
+    .slice(start + prefix.length, end)
+    .split("\n")
+    .map((line) => line.replace(/\s*\/\/.*$/u, "").trim())
+    .filter(Boolean)
+    .map((line) => {
+      const match = line.match(/^("(?:\\.|[^"\\])*"),?$/u);
+      assert.ok(match, "GLOBAL_IGNORES must contain one JSON string per line");
+      return JSON.parse(match[1]);
+    });
+  assert.match(source, /\{\s*ignores:\s*GLOBAL_IGNORES,\s*\}/u);
+  return Object.freeze(literals);
+}
+
+const GLOBAL_IGNORES = readConfiguredGlobalIgnores(ESLINT_CONFIG_SOURCE);
 
 function clone() {
   return JSON.parse(JSON.stringify(BASE));
@@ -89,8 +111,6 @@ function validateGlobalIgnores(ignores) {
 }
 
 test("ESLint 只精确排除冻结设计参考", () => {
-  const configured = eslintConfig.find((entry) => Array.isArray(entry.ignores))?.ignores;
-  assert.equal(configured, GLOBAL_IGNORES);
   assert.doesNotThrow(() => validateGlobalIgnores(GLOBAL_IGNORES));
 });
 
@@ -847,6 +867,7 @@ test("只精确批准 FE-SPLIT-003 workflow 与 helper 路径", () => {
     "ci/ci_cleanup_frontend_image.sh",
     "ci/ci_create_handoff_pr.py",
     "ci/ci_frontend_gate.sh",
+    "ci/ci_frontend_governance_gate.sh",
     "ci/ci_publish_frontend_image.sh",
     "ci/ci_select_frontend_changes.sh",
     "ci/frontend_handoff_manifest.py",
