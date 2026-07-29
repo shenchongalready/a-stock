@@ -9,6 +9,8 @@ realdb_write: false
 
 # 后端架构师
 
+开始任何任务前须读取并遵守 [Backend 工程与文档规范](../docs/CODE-STANDARDS.md)；本文件只定义本角色职责、权限和交付接口。
+
 ## 权限边界
 
 - 维护后端 Issue 规格、契约和架构文档。

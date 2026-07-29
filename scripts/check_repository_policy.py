@@ -52,12 +52,12 @@ ROLE_SPECS = {
         "role_id": "backend-realdb-verifier",
         "worktree": "/Users/shen/project/a-stock-backend",
         "permissions": (
-            "reviewed-master-realdb-verification, evidence-reporting, "
+            "reviewed-master-nonproduction-realdb-verification, evidence-reporting, "
             "exact-test-teardown"
         ),
         "git_write": "false",
         "business_code_write": "false",
-        "realdb_write": "authorized-gates-only",
+        "realdb_write": "local-disposable-or-explicit-nonproduction-only",
     },
 }
 
@@ -66,6 +66,7 @@ STATIC_GOVERNANCE_PATHS = {
     "agents/COMMON.md",
     *ROLE_SPECS,
     "README.md",
+    "docs/CODE-STANDARDS.md",
     "docs/ROADMAP.md",
     ".gitea/pull_request_template.md",
     "Makefile",
@@ -83,6 +84,7 @@ CHINESE_FIRST_PATHS = {
     "agents/COMMON.md",
     *ROLE_SPECS,
     "README.md",
+    "docs/CODE-STANDARDS.md",
     "docs/ROADMAP.md",
     ".gitea/issue_template/task.md",
     ".gitea/issue_template/bug.md",
@@ -103,6 +105,37 @@ ROLE_REQUIRED_HEADINGS = {
     "## 日常流程",
     "## 验收接口",
     "## 禁止事项",
+}
+
+CODE_STANDARDS_PATH = "docs/CODE-STANDARDS.md"
+SHARED_CODE_STANDARDS_URL = (
+    "https://git.a-stock.cc/a-stock/a-stock-"
+    "deploy/src/commit/"
+    "b46e1f45494d56b274041a1c6f0d99656fdb605f/docs/CODE-STANDARDS.md"
+)
+BACKEND_STANDARD_REQUIRED_SECTIONS = (
+    "## 1. 继承、规范词与真相层级",
+    "## 2. 开工前设计门",
+    "## 3. Python、SQL 与 API 契约",
+    "## 4. 数据真实性、PIT 与前复权",
+    "## 5. 状态写入与任务生命周期",
+    "### Dramatiq 六队列与 scheduler",
+    "## 6. Migration、索引与统计",
+    "### RealDB 与生产迁移权限边界",
+    "## 7. 依赖、资源与外部系统",
+    "## 8. 简洁性与唯一真相",
+    "## 9. Backend 全链路性能",
+    "## 10. 测试、证据与 Review",
+    "## 11. 文档、工具采用与豁免",
+)
+CODE_STANDARDS_LOCAL_LINKS = {
+    "AGENTS.md": "docs/CODE-STANDARDS.md",
+    "README.md": "docs/CODE-STANDARDS.md",
+    "agents/COMMON.md": "../docs/CODE-STANDARDS.md",
+    **{
+        role_path: "../docs/CODE-STANDARDS.md"
+        for role_path in ROLE_SPECS
+    },
 }
 
 TRANSIENT_DIRS = {
@@ -1114,6 +1147,54 @@ def validate_role_documents(root: Path) -> list[str]:
         for heading in ROLE_REQUIRED_HEADINGS:
             if heading not in text:
                 errors.append(_error("role.section", f"{path}: 缺少 {heading}"))
+        for heading in BACKEND_STANDARD_REQUIRED_SECTIONS:
+            if heading in text:
+                errors.append(
+                    _error("role.standard_body", f"{path}: 重复工程规范段 {heading}")
+                )
+    return errors
+
+
+def validate_code_standards(root: Path) -> list[str]:
+    errors: list[str] = []
+    candidate = root / CODE_STANDARDS_PATH
+    if not candidate.is_file() or candidate.is_symlink():
+        return [_error("standards.missing", CODE_STANDARDS_PATH)]
+    try:
+        text = candidate.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [_error("standards.read", f"{CODE_STANDARDS_PATH}: {exc}")]
+
+    if text.count(SHARED_CODE_STANDARDS_URL) != 1:
+        errors.append(
+            _error(
+                "standards.shared_link",
+                "共同规范 exact-SHA 链接必须且只能出现一次",
+            )
+        )
+    for heading in BACKEND_STANDARD_REQUIRED_SECTIONS:
+        if text.count(f"{heading}\n") != 1:
+            errors.append(
+                _error("standards.section", f"{CODE_STANDARDS_PATH}: 缺少或重复 {heading}")
+            )
+
+    for path, link in CODE_STANDARDS_LOCAL_LINKS.items():
+        linked_file = root / path
+        if not linked_file.is_file() or linked_file.is_symlink():
+            errors.append(_error("standards.local_link_file", path))
+            continue
+        try:
+            linked_text = linked_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            errors.append(_error("standards.local_link_read", f"{path}: {exc}"))
+            continue
+        if linked_text.count(link) != 1:
+            errors.append(
+                _error(
+                    "standards.local_link",
+                    f"{path}: {link} 必须且只能出现一次",
+                )
+            )
     return errors
 
 
@@ -1127,7 +1208,7 @@ def validate_agents_router(root: Path) -> list[str]:
         errors.append(_error("agents.router_size", "AGENTS.md 超过 4096 bytes"))
     if "只负责" not in text or "路由" not in text:
         errors.append(_error("agents.router_purpose", "缺少仅路由声明"))
-    for role_path in ("agents/COMMON.md", *ROLE_SPECS):
+    for role_path in ("agents/COMMON.md", CODE_STANDARDS_PATH, *ROLE_SPECS):
         if role_path not in text:
             errors.append(_error("agents.router_link", f"缺少 {role_path}"))
     forbidden_sections = ROLE_REQUIRED_HEADINGS | {"## 日常权限", "## Review 流程"}
@@ -1271,6 +1352,7 @@ def collect_violations(
     errors.extend(validate_runtime_read_boundaries(root))
     errors.extend(validate_agents_router(root))
     errors.extend(validate_role_documents(root))
+    errors.extend(validate_code_standards(root))
     errors.extend(validate_member_facing_text(root))
     errors.extend(validate_templates(root))
     errors.extend(validate_makefile(root))

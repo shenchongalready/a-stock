@@ -17,6 +17,7 @@
 | `contracts/` | 后端公开契约产物 |
 | `tests/` | 单元、集成和真库测试 |
 | `agents/` | 模型无关的角色规则 |
+| [Backend 工程与文档规范](docs/CODE-STANDARDS.md) | Backend 唯一工程与文档规范 |
 | `.gitea/` | 中文 Issue 与 PR 模板 |
 | `scripts/check_repository_policy.py` | 仓库边界和来源完整性门 |
 | `SOURCE-MANIFEST.json` | 冻结来源清单 |
@@ -30,7 +31,7 @@
 | 后端开发者 B | 与 A 非重叠的并行实现与单元测试 | 只写本人任务分支 |
 | 后端真库验证者 | Review 后主树真核与证据 | 不写代码或 Git |
 
-入口仅用于路由，完整职责见 [AGENTS.md](AGENTS.md) 和 `agents/`。
+入口仅用于路由，完整职责见 [AGENTS.md](AGENTS.md) 和 `agents/`；所有角色统一遵守上表所列的唯一工程规范。
 
 ## 首次初始化
 

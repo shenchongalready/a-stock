@@ -321,6 +321,86 @@ def test_role_matrix_is_unique_and_complete() -> None:
     assert len({item["worktree"] for item in policy.ROLE_SPECS.values()}) == 4
 
 
+def test_backend_code_standards_are_unique_and_complete() -> None:
+    assert policy.validate_code_standards(ROOT) == []
+    standards = (ROOT / policy.CODE_STANDARDS_PATH).read_text(encoding="utf-8")
+    assert standards.count(policy.SHARED_CODE_STANDARDS_URL) == 1
+    for heading in policy.BACKEND_STANDARD_REQUIRED_SECTIONS:
+        assert standards.count(f"{heading}\n") == 1
+
+
+@pytest.mark.parametrize(
+    "required_heading",
+    [
+        "## 4. 数据真实性、PIT 与前复权",
+        "### Dramatiq 六队列与 scheduler",
+        "### RealDB 与生产迁移权限边界",
+        "## 9. Backend 全链路性能",
+    ],
+)
+def test_backend_code_standards_critical_sections_fail_closed(
+    tmp_path: Path,
+    required_heading: str,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    standards = copied / policy.CODE_STANDARDS_PATH
+    standards.write_text(
+        standards.read_text(encoding="utf-8").replace(
+            f"{required_heading}\n",
+            "",
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_code_standards(copied)
+    assert any(
+        item.startswith("standards.section:") and required_heading in item
+        for item in errors
+    )
+
+
+def test_backend_code_standards_links_fail_closed(tmp_path: Path) -> None:
+    copied = _copy_governance(tmp_path)
+    common = copied / "agents/COMMON.md"
+    common.write_text(
+        common.read_text(encoding="utf-8").replace(
+            "../docs/CODE-STANDARDS.md",
+            "../docs/MISSING-STANDARDS.md",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    standards = copied / policy.CODE_STANDARDS_PATH
+    standards.write_text(
+        standards.read_text(encoding="utf-8").replace(
+            policy.SHARED_CODE_STANDARDS_URL,
+            "https://example.invalid/unpinned",
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_code_standards(copied)
+    assert any(item.startswith("standards.local_link:") for item in errors)
+    assert any(item.startswith("standards.shared_link:") for item in errors)
+
+
+def test_role_document_cannot_duplicate_backend_standard_body(
+    tmp_path: Path,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    developer = copied / "agents/developer-a.md"
+    developer.write_text(
+        developer.read_text(encoding="utf-8")
+        + "\n## 4. 数据真实性、PIT 与前复权\n重复正文\n",
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_role_documents(copied)
+    assert any(item.startswith("role.standard_body:") for item in errors)
+
+
 def test_role_permission_header_is_exact(tmp_path: Path) -> None:
     copied = _copy_governance(tmp_path)
     developer = copied / "agents/developer-a.md"
