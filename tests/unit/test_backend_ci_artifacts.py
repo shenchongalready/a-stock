@@ -6,20 +6,28 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
+import sys
 
 import pytest
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SELECTOR = ROOT / "ci/ci_select_backend_changes.sh"
+GOVERNANCE_GATE = ROOT / "ci/ci_backend_governance_gate.sh"
 BUILD = ROOT / "ci/ci_build_backend_image.sh"
 PUBLISH = ROOT / "ci/ci_publish_backend_image.sh"
 MANIFEST = ROOT / "ci/backend_release_manifest.py"
 CI_WORKFLOW = ROOT / ".gitea/workflows/backend-ci.yml"
 CONTRACT_WORKFLOW = ROOT / ".gitea/workflows/backend-contract-handoff.yml"
 PUBLISH_WORKFLOW = ROOT / ".gitea/workflows/backend-publish.yml"
+WORKFLOW_NAMES = {
+    CI_WORKFLOW: "backend-ci",
+    PUBLISH_WORKFLOW: "backend-publish",
+}
 CHECKOUT = (
     "https://git.a-stock.cc/a-stock/actions-checkout"
     "@11bd71901bbe5b1630ceea73d27597364c9af683"
@@ -82,9 +90,11 @@ def _selection(
     event: str,
     base: str,
     head: str,
+    *,
+    env: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
     output = tmp_path / f"output-{event}-{len(list(tmp_path.iterdir()))}.txt"
-    completed = _run(SELECTOR, event, base, head, output, cwd=repo)
+    completed = _run(SELECTOR, event, base, head, output, cwd=repo, env=env)
     values: dict[str, str] = {}
     if output.exists():
         values = dict(
@@ -95,72 +105,216 @@ def _selection(
 
 
 @pytest.mark.parametrize(
-    ("path", "backend", "docs_only"),
+    ("path", "impact"),
     [
-        ("docs/guide.md", "false", "true"),
-        ("docs/CONTRACT-FINAL.md", "true", "false"),
-        ("README.md", "false", "true"),
-        ("AGENTS.md", "false", "true"),
-        ("contracts/contract.md", "true", "false"),
-        ("contracts/api-route-manifest.json", "true", "false"),
-        (
-            "release/schema-verification/20260725_115.sql",
-            "true",
-            "false",
-        ),
-        ("src/guide.md", "true", "false"),
-        (".gitea/issue_template/task.md", "true", "false"),
-        ("agents/COMMON.md", "true", "false"),
-        ("src/main.py", "true", "false"),
-        ("tests/unit/test_x.py", "true", "false"),
-        ("docker/Dockerfile", "true", "false"),
-        ("uv.lock", "true", "false"),
-        (".gitea/workflows/backend-ci.yml", "true", "false"),
-        ("unknown-root.conf", "true", "false"),
+        ("docs/guide with 空格.md", "docs"),
+        ("docs/说明/指南.md", "docs"),
+        ("LICENSE", "docs"),
+        ("LICENSE.third-party", "docs"),
+        ("NOTICE", "docs"),
+        ("README.md", "governance"),
+        ("AGENTS.md", "governance"),
+        ("agents/COMMON.md", "governance"),
+        (".gitea/issue_template/task.md", "governance"),
+        (".gitea/pull_request_template.md", "governance"),
+        ("docs/CODE-STANDARDS.md", "governance"),
+        ("scripts/check_repository_policy.py", "governance"),
+        ("tests/unit/test_repository_policy.py", "governance"),
+        ("docs/CONTRACT-FINAL.md", "application"),
+        ("docs/FRONTEND_BACKEND_HANDOFF.md", "application"),
+        ("contracts/contract.md", "application"),
+        ("contracts/api-route-manifest.json", "application"),
+        ("src/guide.md", "application"),
+        (".gitea/workflows/readme.md", "application"),
+        (".gitea/issue_template/hook.sh", "application"),
+        ("ci/ci_select_backend_changes.sh", "application"),
+        ("tests/unit/test_x.py", "application"),
+        ("docker/Dockerfile", "application"),
+        ("uv.lock", "application"),
+        ("Makefile", "application"),
+        ("unknown-root.conf", "application"),
     ],
 )
-def test_selector_is_fail_closed_and_docs_only_exact(
+def test_selector_uses_the_exact_three_level_matrix(
     tmp_path: Path,
     path: str,
-    backend: str,
-    docs_only: str,
+    impact: str,
 ) -> None:
     repo, base = _selector_repo(tmp_path)
     head = _commit(repo, path, "changed\n")
     completed, values = _selection(repo, tmp_path, "pull_request", base, head)
     assert completed.returncode == 0, completed.stderr
-    assert values == {"backend": backend, "docs_only": docs_only}
+    assert values == {"impact": impact}
+    assert completed.stdout == f"backend_impact={impact}\n"
 
 
-def test_selector_manual_and_zero_before_push(tmp_path: Path) -> None:
+def test_selector_priority_and_manual_dispatch(tmp_path: Path) -> None:
     repo, base = _selector_repo(tmp_path)
     manual, values = _selection(repo, tmp_path, "workflow_dispatch", "", base)
     assert manual.returncode == 0
-    assert values == {"backend": "true", "docs_only": "false"}
+    assert values == {"impact": "application"}
 
-    head = _commit(repo, "src/new.py", "value = 1\n")
-    push, values = _selection(repo, tmp_path, "push", "0" * 40, head)
-    assert push.returncode == 0, push.stderr
-    assert values == {"backend": "true", "docs_only": "false"}
+    _commit(repo, "docs/guide.md", "docs\n")
+    governance = _commit(repo, "AGENTS.md", "governance\n")
+    selected, values = _selection(
+        repo, tmp_path, "pull_request", base, governance
+    )
+    assert selected.returncode == 0
+    assert values == {"impact": "governance"}
+
+    application = _commit(repo, "src/main.py", "application\n")
+    selected, values = _selection(
+        repo, tmp_path, "pull_request", base, application
+    )
+    assert selected.returncode == 0
+    assert values == {"impact": "application"}
+
+
+def test_selector_covers_add_modify_delete_and_both_rename_paths(
+    tmp_path: Path,
+) -> None:
+    repo, _initial = _selector_repo(tmp_path)
+    added = _commit(repo, "docs/guide.md", "first\n")
+    modified = _commit(repo, "docs/guide.md", "second\n")
+    selected, values = _selection(
+        repo, tmp_path, "pull_request", added, modified
+    )
+    assert selected.returncode == 0
+    assert values == {"impact": "docs"}
+
+    (repo / "docs/guide.md").unlink()
+    _git(repo, "add", "-u", "--", "docs/guide.md")
+    _git(repo, "commit", "-q", "-m", "delete docs")
+    deleted = _git(repo, "rev-parse", "HEAD")
+    selected, values = _selection(
+        repo, tmp_path, "pull_request", modified, deleted
+    )
+    assert selected.returncode == 0
+    assert values == {"impact": "docs"}
+
+    source = _commit(repo, "docs/rename.md", "same content\n")
+    (repo / "src").mkdir(exist_ok=True)
+    _git(repo, "mv", "docs/rename.md", "src/rename.md")
+    _git(repo, "commit", "-q", "-m", "rename into application")
+    renamed = _git(repo, "rev-parse", "HEAD")
+    selected, values = _selection(
+        repo, tmp_path, "pull_request", source, renamed
+    )
+    assert selected.returncode == 0
+    assert values == {"impact": "application"}
+
+
+def test_selector_treats_type_change_as_application_in_mixed_docs_range(
+    tmp_path: Path,
+) -> None:
+    repo, _initial = _selector_repo(tmp_path)
+    _commit(repo, "docs/guide.md", "before\n")
+    base = _commit(repo, "src/main.py", "main-target.py")
+    (repo / "docs/guide.md").write_text("after\n", encoding="utf-8")
+    (repo / "src/main.py").unlink()
+    (repo / "src/main.py").symlink_to("main-target.py")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "docs plus application type change")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    name_status = _git(repo, "diff", "--name-status", base, head)
+    assert "M\tdocs/guide.md" in name_status
+    assert "T\tsrc/main.py" in name_status
+    selected, values = _selection(
+        repo, tmp_path, "pull_request", base, head
+    )
+    assert selected.returncode == 0, selected.stderr
+    assert values == {"impact": "application"}
+
+
+def test_selector_rejects_control_character_path(tmp_path: Path) -> None:
+    repo, base = _selector_repo(tmp_path)
+    head = _commit(repo, "docs/bad\nname.md", "unsafe\n")
+    completed, values = _selection(
+        repo, tmp_path, "pull_request", base, head
+    )
+    assert completed.returncode != 0
+    assert values == {}
 
 
 @pytest.mark.parametrize(
-    ("event", "base", "head"),
+    "case",
     [
-        ("schedule", "0" * 40, "a" * 40),
-        ("pull_request", "0" * 40, "bad"),
-        ("push", "bad", "a" * 40),
+        "unsupported-event",
+        "bad-head",
+        "bad-base",
+        "missing-head",
+        "missing-base",
+        "empty-range",
+        "zero-before",
+        "non-ancestor",
     ],
 )
 def test_selector_rejects_invalid_identity(
     tmp_path: Path,
-    event: str,
-    base: str,
-    head: str,
+    case: str,
 ) -> None:
-    repo, _initial = _selector_repo(tmp_path)
+    repo, initial = _selector_repo(tmp_path)
+    head = _commit(repo, "src/main.py", "application\n")
+    event = "pull_request"
+    base = initial
+    if case == "unsupported-event":
+        event = "schedule"
+    elif case == "bad-head":
+        head = "bad"
+    elif case == "bad-base":
+        base = "bad"
+    elif case == "missing-head":
+        head = "a" * 40
+    elif case == "missing-base":
+        base = "b" * 40
+    elif case == "empty-range":
+        base = head
+    elif case == "zero-before":
+        event = "push"
+        base = "0" * 40
+    elif case == "non-ancestor":
+        original_head = head
+        _git(repo, "switch", "-q", "-c", "side", initial)
+        base = _commit(repo, "docs/side.md", "side\n")
+        head = original_head
     completed, values = _selection(repo, tmp_path, event, base, head)
     assert completed.returncode != 0
+    assert values == {}
+
+
+def test_selector_preserves_git_diff_failure_status(tmp_path: Path) -> None:
+    repo, base = _selector_repo(tmp_path)
+    head = _commit(repo, "src/main.py", "application\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_git = bin_dir / "git"
+    fake_git.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = diff ]; then exit 73; fi\n'
+        'exec "$REAL_GIT" "$@"\n',
+        encoding="utf-8",
+    )
+    fake_git.chmod(0o755)
+    env = os.environ.copy()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    env.update(
+        {
+            "PATH": f"{bin_dir}:{env['PATH']}",
+            "REAL_GIT": real_git,
+        }
+    )
+    completed, values = _selection(
+        repo,
+        tmp_path,
+        "pull_request",
+        base,
+        head,
+        env=env,
+    )
+    assert completed.returncode != 0
+    assert "diff query failed" in completed.stderr
     assert values == {}
 
 
@@ -307,20 +461,144 @@ def test_release_manifest_output_root_rejects_escape_symlink_and_permissions(
             )
 
 
-def test_workflows_are_backend_only_and_split_trust_boundaries() -> None:
+def _assert_workflow_name(source: str, expected: str) -> dict[str, object]:
+    payload = yaml.safe_load(source)
+    assert isinstance(payload, dict)
+    assert payload.get("name") == expected
+    return payload
+
+
+def _workflow_payload(path: Path) -> dict[str, object]:
+    return _assert_workflow_name(
+        path.read_text(encoding="utf-8"),
+        WORKFLOW_NAMES[path],
+    )
+
+
+def _workflow_jobs(path: Path) -> dict[str, object]:
+    payload = _workflow_payload(path)
+    jobs = payload.get("jobs")
+    assert isinstance(jobs, dict)
+    return jobs
+
+
+def _job_source(job: object) -> str:
+    return json.dumps(job, ensure_ascii=False, sort_keys=True)
+
+
+def test_workflow_context_names_are_exact_and_stable() -> None:
+    assert _workflow_payload(CI_WORKFLOW)["name"] == "backend-ci"
+    assert _workflow_payload(PUBLISH_WORKFLOW)["name"] == "backend-publish"
+
+
+@pytest.mark.parametrize(
+    ("path", "invalid_name"),
+    [
+        (CI_WORKFLOW, "A-stock backend untrusted CI"),
+        (PUBLISH_WORKFLOW, "A-stock backend VPC ACR publish"),
+        (CI_WORKFLOW, "Backend-ci"),
+        (PUBLISH_WORKFLOW, "BACKEND-PUBLISH"),
+        (CI_WORKFLOW, " backend-ci"),
+        (CI_WORKFLOW, "backend-ci "),
+        (PUBLISH_WORKFLOW, " backend-publish "),
+        (CI_WORKFLOW, ""),
+        (PUBLISH_WORKFLOW, ""),
+        (CI_WORKFLOW, "backend workflow"),
+        (PUBLISH_WORKFLOW, "publish backend image"),
+        (CI_WORKFLOW, "backend-publish"),
+        (PUBLISH_WORKFLOW, "backend-ci"),
+    ],
+)
+def test_workflow_context_name_policy_rejects_every_noncanonical_value(
+    path: Path,
+    invalid_name: str,
+) -> None:
+    expected = WORKFLOW_NAMES[path]
+    source = path.read_text(encoding="utf-8")
+    mutated = re.sub(
+        r"(?m)^name:[^\n]*$",
+        f"name: {json.dumps(invalid_name)}",
+        source,
+        count=1,
+    )
+    with pytest.raises(AssertionError):
+        _assert_workflow_name(mutated, expected)
+
+
+@pytest.mark.parametrize("path", [CI_WORKFLOW, PUBLISH_WORKFLOW])
+def test_workflow_context_name_policy_rejects_missing_root_name(
+    path: Path,
+) -> None:
+    source = path.read_text(encoding="utf-8")
+    mutated, replacements = re.subn(
+        r"(?m)^name:[^\n]*\n",
+        "",
+        source,
+        count=1,
+    )
+    assert replacements == 1
+    with pytest.raises(AssertionError):
+        _assert_workflow_name(mutated, WORKFLOW_NAMES[path])
+
+
+def test_workflows_share_selector_and_split_three_trust_boundaries() -> None:
     ci = CI_WORKFLOW.read_text(encoding="utf-8")
     publish = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
-    for text in (ci, publish):
-        assert text.count(f"uses: {CHECKOUT}") == 2
-        assert text.count("persist-credentials: false") == 2
+    ci_jobs = _workflow_jobs(CI_WORKFLOW)
+    publish_jobs = _workflow_jobs(PUBLISH_WORKFLOW)
+    for text, jobs, application_name in (
+        (ci, ci_jobs, "backend"),
+        (publish, publish_jobs, "publish"),
+    ):
+        assert text.count(f"uses: {CHECKOUT}") == 4
+        assert text.count("persist-credentials: false") == 4
+        assert text.count("ci/ci_select_backend_changes.sh") == 1
+        assert "outputs:\n      impact:" in text
         assert "runs-on: a-stock-ci" in text
-        assert "docker buildx version" in text
         assert "web/" not in text
         assert not re.search(r"\b(?:ssh|scp|rsync|kubectl)\b", text)
         assert "compose.production" not in text
         assert "group: backend-image-${{ gitea.sha }}" in text
         assert "cancel-in-progress: false" in text
         assert "ASTOCK_CI_RUN_KEY: run-${{ gitea.run_id }}-${{ gitea.run_attempt }}" in text
+        assert set(jobs) == {
+            "changes",
+            "docs",
+            "governance",
+            application_name,
+            "backend-required",
+        }
+        assert (
+            jobs["docs"]["if"]
+            == "${{ needs.changes.outputs.impact == 'docs' }}"
+        )
+        assert (
+            jobs["governance"]["if"]
+            == "${{ needs.changes.outputs.impact == 'governance' }}"
+        )
+        assert (
+            jobs[application_name]["if"]
+            == "${{ needs.changes.outputs.impact == 'application' }}"
+        )
+        assert jobs["backend-required"]["if"] == "${{ always() }}"
+
+        docs_source = _job_source(jobs["docs"])
+        governance_source = _job_source(jobs["governance"])
+        application_source = _job_source(jobs[application_name])
+        for source in (docs_source, governance_source):
+            assert "ci_backend_governance_gate.sh" in source
+            for forbidden in (
+                "docker",
+                "ASTOCK_ACR",
+                "backend_release_manifest",
+                "backend_handoff_manifest",
+                "ci_create_handoff_pr",
+            ):
+                assert forbidden not in source
+        assert "docker buildx version" in application_source
+        assert "ci_backend_gate.sh" in application_source
+        assert "ci_backend_governance_gate.sh" not in application_source
+
     assert "pull_request:" in ci
     assert "push:" not in ci
     assert "secrets." not in ci
@@ -334,7 +612,7 @@ def test_workflows_are_backend_only_and_split_trust_boundaries() -> None:
         "ASTOCK_BACKEND_RELEASE_BOT_TOKEN",
     }
     assert "refs/heads/master" in publish
-    assert "needs.changes.outputs.backend == 'true'" in publish
+    assert "needs.changes.outputs.impact == 'application'" in publish
     assert "backend_release_manifest.py validate" in publish
     assert "backend_handoff_manifest.py write" in publish
     assert "backend_handoff_manifest.py validate" in publish
@@ -358,6 +636,213 @@ def test_workflows_are_backend_only_and_split_trust_boundaries() -> None:
     assert publish.index("unset acr_username acr_password") < publish.index(
         "backend_release_manifest.py validate"
     )
+
+
+@pytest.mark.parametrize(
+    ("impact", "docs", "governance", "application"),
+    [
+        ("docs", "success", "skipped", "skipped"),
+        ("governance", "skipped", "success", "skipped"),
+        ("application", "skipped", "skipped", "success"),
+    ],
+)
+def test_backend_required_accepts_only_the_selected_success(
+    impact: str,
+    docs: str,
+    governance: str,
+    application: str,
+) -> None:
+    ci_jobs = _workflow_jobs(CI_WORKFLOW)
+    publish_jobs = _workflow_jobs(PUBLISH_WORKFLOW)
+    ci_script = ci_jobs["backend-required"]["steps"][0]["run"]
+    publish_script = publish_jobs["backend-required"]["steps"][0]["run"]
+    assert ci_script == publish_script
+    env = os.environ.copy()
+    env.update(
+        {
+            "IMPACT": impact,
+            "CHANGES_RESULT": "success",
+            "DOCS_RESULT": docs,
+            "GOVERNANCE_RESULT": governance,
+            "APPLICATION_RESULT": application,
+        }
+    )
+    completed = _run("bash", "-euo", "pipefail", "-c", ci_script, env=env)
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == f"backend_required=PASS impact={impact}\n"
+
+
+@pytest.mark.parametrize(
+    ("impact", "changes", "docs", "governance", "application"),
+    [
+        ("docs", "failure", "success", "skipped", "skipped"),
+        ("docs", "cancelled", "success", "skipped", "skipped"),
+        ("docs", "pending", "success", "skipped", "skipped"),
+        ("docs", "", "success", "skipped", "skipped"),
+        ("docs", "success", "failure", "skipped", "skipped"),
+        ("docs", "success", "cancelled", "skipped", "skipped"),
+        ("docs", "success", "pending", "skipped", "skipped"),
+        ("docs", "success", "", "skipped", "skipped"),
+        ("governance", "success", "skipped", "skipped", "skipped"),
+        ("application", "success", "skipped", "skipped", "failure"),
+        ("application", "success", "skipped", "skipped", "cancelled"),
+        ("application", "success", "skipped", "skipped", "pending"),
+        ("application", "success", "skipped", "skipped", ""),
+        ("unknown", "success", "skipped", "skipped", "success"),
+        ("", "success", "skipped", "skipped", "success"),
+    ],
+)
+def test_backend_required_fails_closed_for_every_non_success_or_missing_state(
+    impact: str,
+    changes: str,
+    docs: str,
+    governance: str,
+    application: str,
+) -> None:
+    jobs = _workflow_jobs(CI_WORKFLOW)
+    script = jobs["backend-required"]["steps"][0]["run"]
+    env = os.environ.copy()
+    env.update(
+        {
+            "IMPACT": impact,
+            "CHANGES_RESULT": changes,
+            "DOCS_RESULT": docs,
+            "GOVERNANCE_RESULT": governance,
+            "APPLICATION_RESULT": application,
+        }
+    )
+    completed = _run("bash", "-euo", "pipefail", "-c", script, env=env)
+    assert completed.returncode != 0
+
+
+@pytest.mark.parametrize("mode", ["docs", "governance"])
+def test_non_application_gates_make_zero_publish_or_network_calls(
+    tmp_path: Path,
+    mode: str,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "forbidden.log"
+    python3 = bin_dir / "python3"
+    python3.write_text(
+        "#!/bin/sh\n"
+        'exec "$TEST_PYTHON" "$@"\n',
+        encoding="utf-8",
+    )
+    python3.chmod(0o755)
+    for name in ("docker", "curl", "a-stock-pr"):
+        command = bin_dir / name
+        command.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$0 $*" >>"$FORBIDDEN_LOG"\n'
+            "exit 97\n",
+            encoding="utf-8",
+        )
+        command.chmod(0o755)
+    head = _git(ROOT, "rev-parse", "HEAD")
+    env = os.environ.copy()
+    env.update(
+        {
+            "PATH": f"{bin_dir}:{env['PATH']}",
+            "TEST_PYTHON": sys.executable,
+            "FORBIDDEN_LOG": str(log),
+        }
+    )
+    completed = _run(
+        GOVERNANCE_GATE,
+        mode,
+        head,
+        head,
+        env=env,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert not log.exists()
+
+
+def test_docs_gate_rejects_live_unsafe_paths_and_file_types(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    _git(tmp_path, "clone", "-q", "--shared", str(ROOT), str(repo))
+    shutil.copy2(GOVERNANCE_GATE, repo / "ci/ci_backend_governance_gate.sh")
+    head = _git(repo, "rev-parse", "HEAD")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python3 = bin_dir / "python3"
+    python3.write_text(
+        "#!/bin/sh\n"
+        'exec "$TEST_PYTHON" "$@"\n',
+        encoding="utf-8",
+    )
+    python3.chmod(0o755)
+    env = os.environ.copy()
+    env.update(
+        {
+            "PATH": f"{bin_dir}:{env['PATH']}",
+            "TEST_PYTHON": sys.executable,
+        }
+    )
+
+    docs_link = repo / "docs/review-link.md"
+    docs_link.symlink_to("../README.md")
+    completed = _run(
+        repo / "ci/ci_backend_governance_gate.sh",
+        "docs",
+        head,
+        head,
+        cwd=repo,
+        env=env,
+    )
+    assert completed.returncode != 0
+    assert "repository.file_type" in completed.stdout
+    docs_link.unlink()
+
+    license_path = repo / "LICENSE"
+    license_path.symlink_to("README.md")
+    completed = _run(
+        repo / "ci/ci_backend_governance_gate.sh",
+        "docs",
+        head,
+        head,
+        cwd=repo,
+        env=env,
+    )
+    assert completed.returncode != 0
+    assert "repository.file_type" in completed.stdout
+    license_path.unlink()
+
+    fifo_path = repo / "docs/review-pipe.md"
+    os.mkfifo(fifo_path)
+    completed = _run(
+        repo / "ci/ci_backend_governance_gate.sh",
+        "docs",
+        head,
+        head,
+        cwd=repo,
+        env=env,
+    )
+    assert completed.returncode != 0
+    assert "repository.file_type" in completed.stdout
+    fifo_path.unlink()
+
+    dangerous_path = repo / "docs/logs/review.md"
+    dangerous_path.parent.mkdir()
+    dangerous_path.write_text("unsafe location\n", encoding="utf-8")
+    completed = _run(
+        repo / "ci/ci_backend_governance_gate.sh",
+        "docs",
+        head,
+        head,
+        cwd=repo,
+        env=env,
+    )
+    assert completed.returncode != 0
+    assert "repository.dangerous_path" in completed.stdout
+
+
+def test_docs_gate_wires_live_repository_file_safety() -> None:
+    source = GOVERNANCE_GATE.read_text(encoding="utf-8")
+    assert "policy.validate_repository_file_set(root, targets)" in source
 
 
 def test_scripts_pin_backend_registry_platform_and_offline_inputs() -> None:

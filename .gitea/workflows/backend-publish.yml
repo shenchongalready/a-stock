@@ -1,4 +1,4 @@
-name: A-stock backend VPC ACR publish
+name: backend-publish
 
 on:
   push:
@@ -26,8 +26,7 @@ jobs:
     runs-on: a-stock-ci
     timeout-minutes: 5
     outputs:
-      backend: ${{ steps.select.outputs.backend }}
-      docs_only: ${{ steps.select.outputs.docs_only }}
+      impact: ${{ steps.select.outputs.impact }}
     steps:
       - name: Check out the protected master commit
         uses: https://git.a-stock.cc/a-stock/actions-checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -53,10 +52,46 @@ jobs:
           ci/ci_select_backend_changes.sh \
             "$EVENT_NAME" "$base_sha" "$HEAD_SHA" "$GITEA_OUTPUT"
 
+  docs:
+    needs:
+      - changes
+    if: ${{ needs.changes.outputs.impact == 'docs' }}
+    runs-on: a-stock-ci
+    timeout-minutes: 10
+    steps:
+      - name: Check out the protected master commit
+        uses: https://git.a-stock.cc/a-stock/actions-checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run backend documentation gate
+        env:
+          BASE_SHA: ${{ gitea.event.before }}
+          HEAD_SHA: ${{ gitea.sha }}
+        run: ci/ci_backend_governance_gate.sh docs "$BASE_SHA" "$HEAD_SHA"
+
+  governance:
+    needs:
+      - changes
+    if: ${{ needs.changes.outputs.impact == 'governance' }}
+    runs-on: a-stock-ci
+    timeout-minutes: 20
+    steps:
+      - name: Check out the protected master commit
+        uses: https://git.a-stock.cc/a-stock/actions-checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run backend governance gate
+        env:
+          BASE_SHA: ${{ gitea.event.before }}
+          HEAD_SHA: ${{ gitea.sha }}
+        run: ci/ci_backend_governance_gate.sh governance "$BASE_SHA" "$HEAD_SHA"
+
   publish:
     needs:
       - changes
-    if: ${{ needs.changes.outputs.backend == 'true' }}
+    if: ${{ needs.changes.outputs.impact == 'application' }}
     runs-on: a-stock-ci
     timeout-minutes: 90
     steps:
@@ -135,3 +170,45 @@ jobs:
           docker image rm \
             "astock-ci-backend:${{ gitea.sha }}-$ASTOCK_CI_RUN_KEY" \
             >/dev/null 2>&1 || true
+
+  backend-required:
+    needs:
+      - changes
+      - docs
+      - governance
+      - publish
+    if: ${{ always() }}
+    runs-on: a-stock-ci
+    timeout-minutes: 5
+    steps:
+      - name: Require the selected backend publish gate
+        env:
+          IMPACT: ${{ needs.changes.outputs.impact }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+          GOVERNANCE_RESULT: ${{ needs.governance.result }}
+          APPLICATION_RESULT: ${{ needs.publish.result }}
+        run: |
+          test "$CHANGES_RESULT" = "success"
+          case "$IMPACT" in
+            docs)
+              test "$DOCS_RESULT" = "success"
+              test "$GOVERNANCE_RESULT" = "skipped"
+              test "$APPLICATION_RESULT" = "skipped"
+              ;;
+            governance)
+              test "$DOCS_RESULT" = "skipped"
+              test "$GOVERNANCE_RESULT" = "success"
+              test "$APPLICATION_RESULT" = "skipped"
+              ;;
+            application)
+              test "$DOCS_RESULT" = "skipped"
+              test "$GOVERNANCE_RESULT" = "skipped"
+              test "$APPLICATION_RESULT" = "success"
+              ;;
+            *)
+              echo "missing or invalid backend impact" >&2
+              exit 2
+              ;;
+          esac
+          printf 'backend_required=PASS impact=%s\n' "$IMPACT"
