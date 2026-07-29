@@ -12,6 +12,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import http from "node:http";
@@ -300,7 +301,14 @@ if [[ "$cmd" == image && "$1" == inspect ]]; then
     if grep -Fxq -- "$image" "$state_file"; then
       printf '[]\\n'
     else
-      printf 'Error response from daemon: No such image: %s\\n' "$image" >&2
+      case "\${FAKE_MISSING_REF_STYLE:-daemon-image}" in
+        error-image) printf 'Error: No such image: %s\\n' "$image" >&2 ;;
+        bare-image) printf 'No such image: %s\\n' "$image" >&2 ;;
+        error-object) printf 'Error: No such object: %s\\n' "$image" >&2 ;;
+        daemon-object) printf 'Error response from daemon: No such object: %s\\n' "$image" >&2 ;;
+        bare-object) printf 'No such object: %s\\n' "$image" >&2 ;;
+        *) printf 'Error response from daemon: No such image: %s\\n' "$image" >&2 ;;
+      esac
       exit 1
     fi
     exit 0
@@ -375,7 +383,7 @@ function dockerEnvironment(directory, overrides = {}) {
   installFakeDocker(bin);
   const runner = path.join(directory, "runner");
   mkdirSync(runner);
-  const output = path.join(directory, "output");
+  const output = path.join(runner, "output");
   writeFileSync(output, "");
   const log = path.join(directory, "docker.log");
   writeFileSync(log, "");
@@ -801,16 +809,21 @@ test("显式 cleanup 的 image rm 失败必须返回失败且可重试", () => {
     FAKE_HOSTILE_STDOUT: marker,
     FAKE_HOSTILE_STDERR: `${marker} ${directory}/docker-config/config.json`,
   });
-  expectFail(failed, /CLEANUP_FAILED/u);
+  expectFail(failed, /CLEANUP_IMAGE_REMOVE_FAILED/u);
+  assert.doesNotMatch(failed.stderr, /\bCLEANUP_FAILED\b/u);
   assertSafeDockerFailure(failed, marker, directory);
   assert.deepEqual(dockerRefs(env), beforeCleanup);
   assert.equal(
     existsSync(path.join(env.RUNNER_TEMP, "astock-frontend-test-run")),
     true,
   );
-  assertNoRawDockerLogs(path.join(env.RUNNER_TEMP, "astock-frontend-test-run"));
+  const runDirectory = path.join(env.RUNNER_TEMP, "astock-frontend-test-run");
+  const evidence = path.join(runDirectory, "retry-evidence");
+  assert.equal(statSync(evidence).mode & 0o777, 0o600);
+  assert.match(readFileSync(evidence, "utf8"), /status=CLEANUP_IMAGE_REMOVE_FAILED/u);
+  assertNoRawDockerLogs(runDirectory);
   assert.equal(
-    existsSync(path.join(env.RUNNER_TEMP, "astock-frontend-test-run", "docker-config")),
+    existsSync(path.join(runDirectory, "docker-config")),
     false,
   );
   expectPass(cleanupPublish(env));
@@ -841,9 +854,13 @@ test("显式 cleanup 的 logout 失败安全投影且重试不伤其他 run", ()
     FAKE_HOSTILE_STDOUT: marker,
     FAKE_HOSTILE_STDERR: `${marker} ${directory}/docker-config/config.json`,
   });
-  expectFail(failed, /CLEANUP_FAILED/u);
+  expectFail(failed, /CLEANUP_LOGOUT_FAILED/u);
+  assert.doesNotMatch(failed.stderr, /\bCLEANUP_FAILED\b/u);
   assertSafeDockerFailure(failed, marker, directory);
   const runDirectory = path.join(env.RUNNER_TEMP, "astock-frontend-test-run");
+  const evidence = path.join(runDirectory, "retry-evidence");
+  assert.equal(statSync(evidence).mode & 0o777, 0o600);
+  assert.match(readFileSync(evidence, "utf8"), /status=CLEANUP_LOGOUT_FAILED/u);
   assertNoRawDockerLogs(runDirectory);
   assert.equal(existsSync(path.join(runDirectory, "docker-config")), false);
   assert.deepEqual(dockerRefs(env), new Set([otherRef]));
@@ -851,6 +868,66 @@ test("显式 cleanup 的 logout 失败安全投影且重试不伤其他 run", ()
   assert.deepEqual(dockerRefs(env), new Set([otherRef]));
   assert.equal(existsSync(runDirectory), false);
 });
+
+test("显式 cleanup inspect 失败输出具体安全状态并可精确重试", () => {
+  const directory = temporary("publish-cleanup-inspect-failure");
+  const env = dockerEnvironment(directory);
+  const marker = ["inspect", "credential", "marker"].join("-");
+  const localRef = `astock-frontend-ci:${SHA}-test-run`;
+  const otherRef = "astock-frontend-ci:other-run";
+  writeFileSync(
+    path.join(env.FAKE_DOCKER_STATE, "refs"),
+    `${localRef}\n${otherRef}\n`,
+  );
+  expectPass(run("bash", [
+    "ci/ci_publish_frontend_image.sh",
+    localRef,
+  ], { env }));
+  const failed = cleanupPublish({
+    ...env,
+    FAKE_FAIL_ON: "cleanup-inspect",
+    FAKE_HOSTILE_STDOUT: marker,
+    FAKE_HOSTILE_STDERR: `${marker} unsafe-path`,
+  });
+  expectFail(failed, /CLEANUP_INSPECT_FAILED/u);
+  assert.doesNotMatch(failed.stderr, /\bCLEANUP_FAILED\b/u);
+  assertSafeDockerFailure(failed, marker, directory);
+  const runDirectory = path.join(env.RUNNER_TEMP, "astock-frontend-test-run");
+  const evidence = path.join(runDirectory, "retry-evidence");
+  assert.equal(statSync(evidence).mode & 0o777, 0o600);
+  assert.match(readFileSync(evidence, "utf8"), /status=CLEANUP_INSPECT_FAILED/u);
+  assertNoRawDockerLogs(runDirectory);
+  expectPass(cleanupPublish({
+    ...env,
+    FAKE_FAIL_ON: "",
+    FAKE_HOSTILE_STDOUT: "",
+    FAKE_HOSTILE_STDERR: "",
+  }));
+  assert.deepEqual(dockerRefs(env), new Set([otherRef]));
+  assert.equal(existsSync(runDirectory), false);
+});
+
+for (const style of [
+  "daemon-image",
+  "error-image",
+  "bare-image",
+  "daemon-object",
+  "error-object",
+  "bare-object",
+]) {
+  test(`cleanup 将 Docker 缺失引用 ${style} 视为幂等成功`, () => {
+    const directory = temporary(`publish-cleanup-missing-${style}`);
+    const env = dockerEnvironment(directory, { FAKE_MISSING_REF_STYLE: style });
+    writeFileSync(path.join(env.FAKE_DOCKER_STATE, "refs"), "");
+    const result = cleanupPublish(env);
+    expectPass(result);
+    assert.doesNotMatch(result.stderr, /CLEANUP_/u);
+    assert.equal(
+      existsSync(path.join(env.RUNNER_TEMP, "astock-frontend-test-run")),
+      false,
+    );
+  });
+}
 
 test("远端同 SHA 内容一致时零覆盖，冲突时 fail closed", () => {
   for (const [mode, expected, pushes] of [["same", 0, 0], ["conflict", 1, 0]]) {
@@ -966,6 +1043,125 @@ test("发布前拒绝不安全 RUNNER_TEMP/GITHUB_OUTPUT，零 Docker", () => {
     `astock-frontend-ci:${SHA}-test-run`,
   ], { env: { ...env, GITHUB_OUTPUT: linkedOutput } });
   expectFail(result, /GITHUB_OUTPUT invalid/u);
+  assert.equal(readFileSync(env.FAKE_DOCKER_LOG, "utf8"), "");
+});
+
+test("Gitea Runner /var/run 到 /run 的 root-owned 等价映射允许 output leaf", () => {
+  const directory = temporary("publish-runner-output");
+  const trustedAlias = path.join(directory, "var-run");
+  const trustedTarget = path.join(directory, "run");
+  const workflowDirectory = path.join(trustedTarget, "act/workflow");
+  const runnerTemp = path.join(directory, "runner");
+  const bin = path.join(directory, "bin");
+  mkdirSync(workflowDirectory, { recursive: true });
+  mkdirSync(runnerTemp);
+  mkdirSync(bin);
+  symlinkSync(trustedTarget, trustedAlias);
+  const output = path.join(workflowDirectory, "output");
+  writeFileSync(output, "");
+  const script = path.join(directory, "ci-publish.sh");
+  writeFileSync(
+    script,
+    readFileSync(path.join(ROOT, "ci/ci_publish_frontend_image.sh"), "utf8")
+      .replace('readonly trusted_run_alias="/var/run"', `readonly trusted_run_alias="${trustedAlias}"`)
+      .replace('readonly trusted_run_target="/run"', `readonly trusted_run_target="${trustedTarget}"`),
+  );
+  chmodSync(script, 0o755);
+  const stat = path.join(bin, "stat");
+writeFileSync(stat, `#!/usr/bin/env bash
+last="\${!#}"
+if [[ "$last" == "$TRUSTED_RUN_ALIAS" ]]; then
+  printf '%s\\n' "\${TRUSTED_RUN_ALIAS_UID:-0}"
+  exit 0
+fi
+exec /usr/bin/stat "$@"
+`);
+  chmodSync(stat, 0o755);
+  const dockerLog = path.join(directory, "docker.log");
+  writeFileSync(dockerLog, "");
+  writeFileSync(path.join(bin, "docker"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$FAKE_DOCKER_LOG"
+exit 99
+`);
+  chmodSync(path.join(bin, "docker"), 0o755);
+  const baseEnv = {
+    PATH: `${bin}:${process.env.PATH}`,
+    TRUSTED_RUN_ALIAS: trustedAlias,
+    FAKE_DOCKER_LOG: dockerLog,
+    ASTOCK_CI_RUN_KEY: "runner-output",
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_REF: "refs/heads/master",
+    GITHUB_REPOSITORY: "a-stock/a-stock-frontend",
+    GITHUB_SHA: SHA,
+    GITHUB_OUTPUT: path.join(trustedAlias, "act/workflow/output"),
+    RUNNER_TEMP: runnerTemp,
+  };
+  const accepted = run("bash", [
+    script,
+    `astock-frontend-ci:${SHA}-runner-output`,
+  ], { env: baseEnv });
+  expectFail(accepted, /ACR credentials missing/u);
+  assert.doesNotMatch(accepted.stderr, /GITHUB_OUTPUT/u);
+  assert.equal(readFileSync(dockerLog, "utf8"), "");
+
+  const rejected = run("bash", [
+    script,
+    `astock-frontend-ci:${SHA}-runner-output`,
+  ], {
+    env: {
+      ...baseEnv,
+      TRUSTED_RUN_ALIAS_UID: "99999",
+    },
+  });
+  expectFail(rejected, /GITHUB_OUTPUT ancestry invalid/u);
+  assert.equal(readFileSync(dockerLog, "utf8"), "");
+});
+
+test("GITHUB_OUTPUT 相对、越界、目录、FIFO 与用户 symlink ancestor 全部 fail closed", () => {
+  const directory = temporary("publish-output-guards");
+  const env = dockerEnvironment(directory);
+  const outside = path.join(directory, "outside-output");
+  const outputDirectory = path.join(env.RUNNER_TEMP, "output-directory");
+  const fifo = path.join(env.RUNNER_TEMP, "output-fifo");
+  const linkedDirectory = path.join(env.RUNNER_TEMP, "linked-directory");
+  const linkedTarget = path.join(directory, "linked-target");
+  writeFileSync(outside, "");
+  mkdirSync(outputDirectory);
+  expectPass(run("mkfifo", [fifo]));
+  mkdirSync(linkedTarget);
+  writeFileSync(path.join(linkedTarget, "output"), "");
+  symlinkSync(linkedTarget, linkedDirectory);
+  for (const output of [
+    "relative-output",
+    outside,
+    outputDirectory,
+    fifo,
+    path.join(linkedDirectory, "output"),
+  ]) {
+    const result = run("bash", [
+      "ci/ci_publish_frontend_image.sh",
+      `astock-frontend-ci:${SHA}-test-run`,
+    ], { env: { ...env, GITHUB_OUTPUT: output } });
+    expectFail(result, /GITHUB_OUTPUT (?:invalid|ancestry invalid)/u);
+  }
+  assert.equal(readFileSync(env.FAKE_DOCKER_LOG, "utf8"), "");
+});
+
+test("GITHUB_OUTPUT 错误 owner 在首个 Docker 前 fail closed", () => {
+  const directory = temporary("publish-output-owner");
+  const env = dockerEnvironment(directory);
+  const stat = path.join(directory, "bin/stat");
+  writeFileSync(stat, `#!/usr/bin/env bash
+last="\${!#}"
+if [[ "$last" == "$GITHUB_OUTPUT" ]]; then printf '99999\\n'; exit 0; fi
+exec /usr/bin/stat "$@"
+`);
+  chmodSync(stat, 0o755);
+  const result = run("bash", [
+    "ci/ci_publish_frontend_image.sh",
+    `astock-frontend-ci:${SHA}-test-run`,
+  ], { env });
+  expectFail(result, /GITHUB_OUTPUT owner invalid/u);
   assert.equal(readFileSync(env.FAKE_DOCKER_LOG, "utf8"), "");
 });
 

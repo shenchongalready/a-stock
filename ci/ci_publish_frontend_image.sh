@@ -4,6 +4,9 @@ set -euo pipefail
 readonly repository="crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com/a_stock/astockcc_web"
 readonly registry="${repository%%/*}"
 readonly source_base="https://git.a-stock.cc/a-stock/a-stock-frontend/commit"
+readonly trusted_run_alias="/var/run"
+readonly trusted_run_target="/run"
+readonly trusted_run_namespace="act"
 run_dir=""
 run_dir_owned=false
 docker_started=false
@@ -13,6 +16,7 @@ cleanup_digest=""
 docker_stdout_file=""
 docker_stderr_file=""
 registry_session_started=false
+cleanup_failure_status=""
 
 die() {
   printf 'frontend image publish: %s\n' "$1" >&2
@@ -33,8 +37,29 @@ canonical_path() {
   printf '%s/%s\n' "$(cd "$parent" && pwd -P)" "$(basename "$target")"
 }
 
+is_trusted_system_run_output() {
+  local raw_path="$1" canonical="$2" alias_target
+  [[ "$raw_path" == "$trusted_run_alias/$trusted_run_namespace/"* ]] || return 1
+  [[ "$canonical" == "$trusted_run_target/$trusted_run_namespace/"* ]] || return 1
+  [[ "${raw_path#"$trusted_run_alias"}" == "${canonical#"$trusted_run_target"}" ]] \
+    || return 1
+  [[ -L "$trusted_run_alias" ]] || return 1
+  [[ "$(stat_uid "$trusted_run_alias")" == 0 ]] || return 1
+  alias_target="$(readlink "$trusted_run_alias" 2>/dev/null)" || return 1
+  [[ "$alias_target" == "$trusted_run_target" ]]
+}
+
+is_trusted_output_location() {
+  local runner_temp="$1" output_file="$2" canonical="$3" runner_canonical
+  runner_canonical="$(cd "$runner_temp" && pwd -P)" || return 1
+  if [[ "$canonical" == "$output_file" && "$canonical" == "$runner_canonical/"* ]]; then
+    return 0
+  fi
+  is_trusted_system_run_output "$output_file" "$canonical"
+}
+
 assert_runner_paths() {
-  local runner_temp="$1" output_file="${2:-}"
+  local runner_temp="$1" output_file="${2:-}" output_canonical
   [[ "$runner_temp" == /* && -d "$runner_temp" && ! -L "$runner_temp" ]] \
     || die "runner temp invalid"
   [[ "$(cd "$runner_temp" && pwd -P)" == "$runner_temp" ]] \
@@ -43,7 +68,9 @@ assert_runner_paths() {
   if [[ -n "$output_file" ]]; then
     [[ "$output_file" == /* && -f "$output_file" && ! -L "$output_file" ]] \
       || die "GITHUB_OUTPUT invalid"
-    [[ "$(canonical_path "$output_file")" == "$output_file" ]] \
+    output_canonical="$(canonical_path "$output_file" 2>/dev/null)" \
+      || die "GITHUB_OUTPUT ancestry invalid"
+    is_trusted_output_location "$runner_temp" "$output_file" "$output_canonical" \
       || die "GITHUB_OUTPUT ancestry invalid"
     [[ "$(stat_uid "$output_file")" == "$(id -u)" ]] || die "GITHUB_OUTPUT owner invalid"
   fi
@@ -105,7 +132,11 @@ docker_ref_exists() {
   discard_docker_capture
   if [[ -z "$inspect_output" ]] && {
     [[ "$inspect_error" == "Error: No such image: $ref" ]] \
-      || [[ "$inspect_error" == "Error response from daemon: No such image: $ref" ]]
+      || [[ "$inspect_error" == "Error response from daemon: No such image: $ref" ]] \
+      || [[ "$inspect_error" == "No such image: $ref" ]] \
+      || [[ "$inspect_error" == "Error: No such object: $ref" ]] \
+      || [[ "$inspect_error" == "Error response from daemon: No such object: $ref" ]] \
+      || [[ "$inspect_error" == "No such object: $ref" ]]
   }; then
     return 1
   fi
@@ -117,7 +148,7 @@ cleanup_resources() {
   local remote_tag="${repository}:sha-${GITHUB_SHA:-invalid}"
   local refs=() existing_refs=()
   local cleanup_failed=false ref_status
-  local cleanup_status=""
+  cleanup_failure_status=""
   if [[ "$docker_started" == true ]]; then
     if [[ "$registry_session_started" == true && -n "$run_dir" \
       && -d "$run_dir/docker-config" && ! -L "$run_dir/docker-config" ]]; then
@@ -126,7 +157,7 @@ cleanup_resources() {
       else
         discard_docker_capture
         cleanup_failed=true
-        cleanup_status="CLEANUP_LOGOUT_FAILED"
+        cleanup_failure_status="CLEANUP_LOGOUT_FAILED"
       fi
       rm -f -- "$run_dir/registry-session"
       registry_session_started=false
@@ -135,11 +166,12 @@ cleanup_resources() {
       if [[ -d "$run_dir/docker-config" && ! -L "$run_dir/docker-config" ]]; then
         if ! rm -rf -- "$run_dir/docker-config" >/dev/null 2>&1; then
           cleanup_failed=true
-          [[ -n "$cleanup_status" ]] || cleanup_status="CLEANUP_CONFIG_REMOVE_FAILED"
+          [[ -n "$cleanup_failure_status" ]] \
+            || cleanup_failure_status="CLEANUP_CONFIG_REMOVE_FAILED"
         fi
       else
         cleanup_failed=true
-        [[ -n "$cleanup_status" ]] || cleanup_status="CLEANUP_CONFIG_INVALID"
+        [[ -n "$cleanup_failure_status" ]] || cleanup_failure_status="CLEANUP_CONFIG_INVALID"
       fi
     fi
     [[ -n "$local_image" ]] && refs+=("$local_image")
@@ -152,7 +184,7 @@ cleanup_resources() {
         ref_status=$?
         if [[ "$ref_status" == 2 ]]; then
           cleanup_failed=true
-          [[ -n "$cleanup_status" ]] || cleanup_status="CLEANUP_INSPECT_FAILED"
+          [[ -n "$cleanup_failure_status" ]] || cleanup_failure_status="CLEANUP_INSPECT_FAILED"
         fi
       fi
     done
@@ -162,12 +194,13 @@ cleanup_resources() {
       else
         discard_docker_capture
         cleanup_failed=true
-        [[ -n "$cleanup_status" ]] || cleanup_status="CLEANUP_IMAGE_REMOVE_FAILED"
+        [[ -n "$cleanup_failure_status" ]] \
+          || cleanup_failure_status="CLEANUP_IMAGE_REMOVE_FAILED"
       fi
     fi
   fi
   if [[ "$cleanup_failed" == true ]]; then
-    write_retry_evidence "$cleanup_status"
+    write_retry_evidence "$cleanup_failure_status"
   fi
   if [[ "$cleanup_failed" == false && "$run_dir_owned" == true \
     && -n "$run_dir" && -d "$run_dir" && ! -L "$run_dir" ]]; then
@@ -178,7 +211,9 @@ cleanup_resources() {
   [[ "$cleanup_failed" == false ]]
 }
 cleanup_on_exit() {
-  cleanup_resources true || true
+  if ! cleanup_resources true; then
+    printf 'frontend image publish: %s\n' "$cleanup_failure_status" >&2
+  fi
 }
 trap cleanup_on_exit EXIT
 
@@ -249,8 +284,9 @@ if [[ "${1:-}" == "--cleanup" ]]; then
   fi
   docker_started=true
   if ! cleanup_resources false; then
+    failure_status="$cleanup_failure_status"
     trap - EXIT
-    die "CLEANUP_FAILED"
+    die "$failure_status"
   fi
   trap - EXIT
   exit 0
