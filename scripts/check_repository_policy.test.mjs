@@ -28,7 +28,7 @@ const EXPECTED_RESULT = {
   current_files: BASE.files.length,
   visual_goldens: 163,
   design_references: 2,
-  governance_files: 16,
+  governance_files: 19,
 };
 const APPROVED_GLOBAL_IGNORES = Object.freeze([
   "dist/**",
@@ -1027,10 +1027,111 @@ expectFailure(
 expectFailure(
   "拒绝缺失治理文件",
   (snapshot) => {
-    snapshot.files = snapshot.files.filter(({ path: filePath }) => filePath !== "docs/ROADMAP.md");
+    snapshot.files = snapshot.files.filter(({ path: filePath }) => filePath !== "docs/TASKS.md");
   },
   /approved governance file missing/u,
 );
+
+for (const filePath of [
+  "docs/FRONTEND_CLI_PROMPT.md",
+  "docs/FRONTEND_DEV_GUIDE.md",
+  "docs/FRONTEND_SPECS.md",
+  "docs/FRONTEND_TECHNICAL.md",
+  "docs/FRONTEND_TODO.md",
+  "docs/FRONTEND_BUGS.md",
+  "docs/ROADMAP.md",
+  "docs/archive/old.md",
+]) {
+  expectFailure(
+    `拒绝重建旧文档 ${filePath}`,
+    (snapshot) => addFile(snapshot, filePath, "# 旧入口"),
+    /legacy document forbidden|documentation archive forbidden/u,
+  );
+}
+
+expectFailure(
+  "拒绝删除稳定文档入口",
+  (snapshot) => {
+    snapshot.files = snapshot.files.filter(({ path: filePath }) => filePath !== "docs/PAGESPEC.md");
+  },
+  /approved governance file missing|stable document missing/u,
+);
+
+expectFailure(
+  "拒绝稳定文档本地链接漂移",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/README.md");
+    file.content = file.content.replace("(TASKS.md)", "(MISSING.md)");
+  },
+  /documentation link target missing/u,
+);
+
+expectFailure(
+  "拒绝重复开放任务状态",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/TASKS.md");
+    file.content +=
+      "\n| [#15 重复](https://git.a-stock.cc/a-stock/a-stock-frontend/issues/15) | 重复 | 重复 |\n";
+  },
+  /duplicate open task status/u,
+);
+
+expectFailure(
+  "拒绝删除设置任务模块章节",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/TASKS.md");
+    file.content = file.content.replace("## 设置", "## 已删除设置");
+  },
+  /task module section count drift/u,
+);
+
+expectFailure(
+  "拒绝重复设置任务模块章节",
+  (snapshot) => {
+    findFile(snapshot, "docs/TASKS.md").content += "\n## 设置\n冲突任务状态。\n";
+  },
+  /task module section count drift/u,
+);
+
+expectFailure(
+  "拒绝任务模块章节顺序漂移",
+  (snapshot) => {
+    const file = findFile(snapshot, "docs/TASKS.md");
+    file.content = file.content
+      .replace("## 设置", "## __SETTING_PLACEHOLDER__")
+      .replace("## Ops", "## 设置")
+      .replace("## __SETTING_PLACEHOLDER__", "## Ops");
+  },
+  /task module section order drift/u,
+);
+
+for (const literal of [
+  "web-next",
+  ".dc.html",
+  "docs/plans",
+  "docs/archive",
+  "本地合批",
+  "冻结 origin",
+  "裸推 master",
+]) {
+  expectFailure(
+    `拒绝旧文档或流程重新进入 ${literal}`,
+    (snapshot) => {
+      findFile(snapshot, "docs/README.md").content += `\n${literal}\n`;
+    },
+    /legacy documentation literal/u,
+  );
+}
+
+for (const [runtime, version] of [["Node", "26.0.0"], ["npm", "10.0.0"]]) {
+  expectFailure(
+    `拒绝旧工具链 ${runtime} ${version} 进入活文档`,
+    (snapshot) => {
+      findFile(snapshot, "docs/README.md").content += `\n${runtime} ${version}\n`;
+    },
+    new RegExp(`${runtime} documentation version drift`, "u"),
+  );
+}
 
 expectFailure(
   "拒绝角色缺失权限头",

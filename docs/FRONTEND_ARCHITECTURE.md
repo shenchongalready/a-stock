@@ -1,72 +1,100 @@
-# 前端架构总图(灵机终端 · 新前端)
+# 前端架构
 
-> 开工前的完整蓝图:结构 + 跨切面架构 + 五态设计规格 + MVP 切分。配 `FRONTEND_DEV_GUIDE`(守则)、`FRONTEND_TECHNICAL`(设计系统)、`PAGESPEC`(页面)、`FE-HANDOFF-026 快照`(接口)。创建 2026-06-24。
+本文只描述当前 React 应用的结构、依赖方向和状态所有权，不记录任务状态、提交历史或
+实施流水。永久工程约束见 `CODE-STANDARDS.md`，页面组成见 `PAGESPEC.md`。
 
-## 0. MVP 切分(v1 先打通闭环)
-**v1 = 今日 + 个股 + 市场**(最高频、最验证"接后端 + 设计对味")+ AppShell + 共享层 + 数据层。
-v2:决策中心 + 组合 + 研究中心。v3:发现 + 运维。
-每阶段一闭环(可真机接后端跑),不憋大爆炸。
+## 1. 运行结构
 
-## 1. 项目结构(features/ 保留)
+入口由 `src/main.tsx` 装配 `AppProviders` 与 `AppRouter`。Provider 顺序为：
+
+`ErrorBoundary → QueryClientProvider → ThemeProvider → AuthProvider → MarketBoundaryRefresh → QuoteProvider`
+
+`src/app/router.tsx` 使用 React Router data router；登录、Today、个股、决策、组合、
+发现、市场、研究、设置、Ops 和 NotFound 都是独立 lazy chunk。受保护路由统一经过
+`RequireAuth`，登录页经过 `GuestOnly`，页面不自行复制鉴权。
+
+## 2. 目录与依赖方向
+
+```text
+src/
+  app/          应用壳、路由、Provider、鉴权、主题和导航
+  pages/        路由级组合，不承载通用数据实现
+  features/     按业务域组织的视图、表单与局部状态
+  components/   共享 UI、数据呈现和图表原语
+  api/
+    hooks/      React Query 查询、写入和失效策略
+    schemas/    zod 运行时契约
+    msw/        测试契约与 fixture
+  lib/          无业务页面所有权的纯函数和小型生命周期基座
+  state/        仅客户端 UI 偏好
 ```
-web/src/
-  app/         AppShell · 路由 · Providers(Query/Auth/Theme/Quote/ErrorBoundary)
-  pages/       8 页(纯组合:拼 organisms + 接 hook,零样式零取数)
-  features/    各业务域 organisms + 专属 hook(today/symbol/market/decision/portfolio/discover/lab/ops)
-  components/  共享库:ui/(atoms)· data/(molecules)· charts/(SuperChart)
-  api/         client.ts · schemas/(zod 按域)· hooks/(RQ 按域)· quote-center.tsx · msw/(契约 mock)
-  lib/         format(数字/时间单一真相)· cn · constants · session(09:30-15:00)
-  state/       Zustand(ui/theme/选中上下文)
-  styles/      tokens.css(CSS 变量)+ tailwind 桥接
-```
-**依赖单向向下**:`pages → features → components → lib`;`components/ui` 零业务依赖;**禁反向/跨页 import**。
 
-## 2. 数据层(全新最优)
-- `api.get/post<T>` typed + 解 `ApiEnvelope`/list 信封;`/api`→8000。
-- **zod 唯一真相**:schema 照快照手写 → `z.infer` 出 TS 类型(不手写两套漂移);全端点 `safeParse` + 容错回退。
-- React Query typed hooks 按域;`staleTime` 分档(行情 5–15s、研报/分析分钟级、运维更长)。
-- **报价中心**:`/quote/realtime` 单轮询 + `useQuote(code)` 精准扇出(只重渲订阅小组件,禁整页重渲);**交易时段感知**(收盘/午休停轮,见 `lib/session`)。
-- **动作层(mutation)**:决策中心/到价/评估等写操作走 RQ mutation + 乐观更新 + `invalidate` 副作用刷新;失败回滚 + toast。
-- **契约测试**:`api/msw/` 用快照 shape 出 fixture → 后端没起也能开发/测页面 + 防 zod 漂移;CI 跑。
+依赖方向固定为 `pages → features → components/api/lib`。`api/hooks` 消费
+`api/client` 与 `api/schemas`；schema 不依赖组件；通用组件不反向依赖页面或业务
+feature。跨域复用必须落到有明确语义和所有权的公共层，不能通过 facade 形成循环。
 
-## 3. 状态 / 路由 / 鉴权 / 权限
-- **客户端态**:Zustand(主题、⌘K、弹窗、选中账户/组合);**URL 即状态**(账户/标的/tab 进 query,可分享、后退可用)。
-- **路由**:8 页 lazy code-split;`SuperChart`/重图表/⌘K 也 lazy;每路由套 ErrorBoundary。
-- **鉴权**:AuthProvider(`/auth/status`/`me`)+ 路由守卫 + **api 401 拦截 → 登录页**;login 页(设计稿 isLogin)。
-- **权限**:Ops 等 admin-only 用 `evaluation_status`/角色门控,普通用户显权限说明不可用态(减 403 噪声);**新用户/空组织首跑**:无账户/持仓时显引导 CTA(设计稿没画,见 §8 五态)。
+## 3. 服务端状态与缓存所有权
 
-## 4. 错误 / 韧性
-全局 + 每路由 ErrorBoundary;api 错误归一(后端 `{"detail":...}` 契约)→ 友好态 + retry;离线/超时态;**单块失败不拖垮整页**(每块独立五态)。
+React Query 是服务端状态唯一前端所有者。query key 必须包含影响响应身份的账户、
+代码、筛选、limit 和 cursor；URL 保存可分享的页面选择，组件本地 state 只保存临时
+交互。不得把同一服务状态复制到组件、全局 store 和 query cache。
 
-## 5. 主题 / 格式化
-- **主题基建**:token 走 CSS 变量 + Tailwind theme 桥接(`bg-card`/`text-meta`/`p-sp-3`/`text-bull`);浅色默认,**将来要暗色=改一处变量**,不重写。
-- **格式化单一真相** `lib/format`:`price/pct/largeNumber(万/亿)/relativeTime/code`;`<Num>` 内部也调它,**全站数字/时间不各写各的**。
+查询由领域 hook 发起并在 zod 边界校验。列表信封通过 `parseListEnvelope` 或
+`unwrapList` 处理；坏项、部分项和坏信封必须显式进入部分成功或错误态，不能用类型
+断言伪造成功。Mutation 的 query 失效使用具名策略，页面不得扩大全局刷新域。
 
-## 6. 性能(量化预算)
-- 路由级 code-split;按域拆 chunk,**不全量 import 130 端点 hook**。
-- `keepPreviousData` + `<DataBlock>` 局部骨架,**禁整页 loading**;长表虚拟化;行级 `memo`。
-- **预算**:首屏 JS gzip < ~250KB、FCP < 1.5s、交互 TTI < 2.5s(本地后端);轮询预算:报价单源、其余按 staleTime。
-- 字体:数字等宽子集化 + `font-display:swap`。
+缓存失效与 refetch 是两件事：inactive query 可以只标陈旧，活跃请求数必须受测试
+约束。账户、标的或 generation 改变时，旧请求必须 Abort 或由 owner 丢弃迟到结算。
 
-## 7. AI 输出 / 图表(别低估)
-- **AI 渲染规格**(`VerdictReport`):九段研判折叠 + 锚点、**引用定位**(点引用跳证据)、降级报告顶部横幅(`missing_sections`)、`ConfidenceMeter`+`CitationChip`、markdown 走 react-markdown **XSS 净化**;无引用不渲染断言、无置信度显"未知"。
-- **图表 taxonomy**(全走 `SuperChart`/lightweight-charts,禁 recharts):分时(价格线+均价+昨收基线+量柱)/ 日周月 K + MA/MACD/RSI / 因子 IC 时序 / 回测净值+买卖点 / 组合归因(条形,非时序可用 visx/d3 原语)。lightweight-charts 做不了的(如归因条形)用 visx/d3,**不引第二套图库**。
+## 4. 传输、鉴权与公开错误
 
-## 8. 五态 / 边缘态设计规格(设计稿的盲点 —— 必须统一)
-`.dc.html` 只画了理想态。以下由设计系统统一,**禁各页自由发挥**:
-- **loading**:`<DataBlock>` 骨架(占位灰 `#e6ebf2` 脉冲),不整页转圈、不抖动。
-- **empty**:居中弱色文案 + 可选 CTA(如"还没建账户 → 去添加");区分"无数据"vs"待生成"。
-- **error**:红 `#e8403a` 弱底 + 重试;不暴露原始报错。
-- **stale**:`FreshnessBadge` 标"可能滞后",数据仍显(保留上次)。
-- **partial**:横幅"部分可用 / 基于部分数据";降级 AI 报告标"降级·N 段缺口"。
-- **边缘数字**:超长(千分位 + `tabular-nums` 不截断、title 全精度)、负/null(破折号)、停牌/涨跌停/ST/一字板专门态。
+`src/api/client.ts` 只负责 URL、JSON/FormData 传输、CSRF、cookie、超时、统一信封
+解包和 401 事件；业务 schema 位于 `api/schemas`。认证 generation、写冻结和
+`/auth/me` 协调由 auth coordinator 与 AuthProvider 所有。
 
-## 9. 测试 / CI / 安全 / 治理
-- **测试**:Vitest(纯函数/model/hook)+ Ladle(组件目录)+ Playwright(视觉快照)+ MSW(契约)。
-- **CI**:PR 上 `lint + build + test + 视觉快照`,挡回归;自定 eslint 强制铁律(禁内联 style/raw hex/`as T` 绕 zod/num 截断/recharts、主文件 >300 行告警)。
-- **安全**:markdown XSS 净化;token 存 httpOnly cookie(不放 localStorage);FE 无密钥;引用外链 `rel=noopener`。
-- **设计系统治理**:加组件过"该不该共享"review 门(防一次性组件蔓延);Ladle 当活目录兼门禁;改共享组件→视觉快照全站可验。
+不可信错误必须经过公开投影，原始 detail、路径、SQL、Provider 文本和敏感值不得进入
+DOM、toast、console、URL、storage 或 Query/Mutation cache。Abort、超时、冲突和普通
+失败保持不同语义，是否重试由各层既定所有者决定。
 
-## 10. 待你拍 / 待后端
-- **MVP 切分**(§0,v1=今日+个股+市场)——确认。
-- **契约 5 缺口**:`FE-HANDOFF-027`(影子账户/归因/容量/市场宽度/对标)待后端回,v1 不依赖它们(都在 v2 组合/决策中心)。
+## 5. 异步动作所有权
+
+- `useSingleFlight` 只提供实例级同 key 原始 Promise 复用，不拥有 toast、缓存或 Abort。
+- `useOwnedAsyncAction` 只隔离 scope/generation、pending 和迟到结算。
+- `useAsyncTaskMutation` 负责 dispatch、409 接续、精确 `/tasks/{id}` 轮询和终态。
+- Action Queue 与 Auth 保留各自跨 hook 协调器，不并入万能 mutation wrapper。
+
+首意图、不同 key 并行、失败释放、关闭重开和 A→B→A 必须由消费测试固定。卸载不等于
+任意取消写请求；取消权仍由请求 owner 和服务端幂等边界共同决定。
+
+## 6. 行情、时钟与可见性
+
+实时行情由 `QuoteProvider` 单轮询 fan-out，页面只通过 quote hooks 订阅，禁止每页
+独立轮询。市场阶段由统一 market clock 计算，并在边界触发白名单刷新；隐藏标签、
+移动端不可见时钟和卸载状态不得持续做无价值工作。
+
+读取面必须区分实时、收盘、过期、缺失和异常时间。价格冻结、状态标签和来源徽标不可
+因没有新响应而冒充实时。
+
+## 7. 展示系统与资源
+
+语义 token 是浅色、暗色、涨跌、生命周期、层级和焦点的唯一颜色来源。主题偏好只存
+allowlist 值，并在 React 挂载前 bootstrap。数字统一由格式原语处理合法零、null、
+全精度 title 和红涨绿跌。
+
+时序图统一使用 `SuperChart`；主题或数据重建前释放旧实例，卸载后清理 chart 与
+observer。长表使用虚拟化或服务端分页；`LazyMount` 只延迟不影响首屏的区块，并负责
+observer 清理。
+
+## 8. 页面与状态边界
+
+页面文件只组合对应 feature。加载、空、错误、过期、部分成功五态由共享 DataBlock
+原语和领域视图共同承担；权限、目标模式、撤回、未接入和只读终态必须 fail closed。
+AI 结论没有引用或置信度时不得补造，所有执行动作均为模拟或记录，不连接真实券商下单。
+
+## 9. 测试分层
+
+- 纯函数、schema、query key 和状态机使用 Vitest。
+- hook 与表单使用 RTL/MSW 固定请求、缓存、Abort、ownership 和安全边界。
+- 视觉原语与关键页面使用 Ladle 和 Playwright 覆盖浅色/暗色、390px/1280px。
+- 路由清单、敏感状态、依赖、仓库边界和影响分类由治理门 fail closed。
+- 性能硬门使用预热、多样本和隔离统计；共享 Runner 单样本只作 telemetry。

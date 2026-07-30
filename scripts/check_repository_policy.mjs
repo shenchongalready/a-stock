@@ -79,7 +79,10 @@ export const APPROVED_GOVERNANCE_PATHS = Object.freeze([
   "agents/developer-b.md",
   "agents/verifier.md",
   "docs/CODE-STANDARDS.md",
-  "docs/ROADMAP.md",
+  "docs/FRONTEND_ARCHITECTURE.md",
+  "docs/PAGESPEC.md",
+  "docs/README.md",
+  "docs/TASKS.md",
   "scripts/check_repository_policy.mjs",
   "scripts/check_repository_policy.test.mjs",
 ]);
@@ -133,6 +136,46 @@ const FRONTEND_STANDARDS_SECTIONS = Object.freeze([
   "## 12. 测试规范",
   "## 13. Git、Issue 与 PR",
   "## 14. Review 清单",
+]);
+const STABLE_FRONTEND_DOCUMENTS = Object.freeze([
+  "docs/README.md",
+  "docs/TASKS.md",
+  "docs/FRONTEND_ARCHITECTURE.md",
+  "docs/CODE-STANDARDS.md",
+  "docs/PAGESPEC.md",
+]);
+const TASK_MODULE_SECTIONS = Object.freeze([
+  "## 应用壳与导航",
+  "## Today",
+  "## 个股",
+  "## 决策",
+  "## 组合",
+  "## 市场",
+  "## 发现",
+  "## 研究",
+  "## 设置",
+  "## Ops",
+  "## 设计系统与工程治理",
+]);
+const LEGACY_DOCUMENT_BASENAMES = new Set([
+  "frontendcliprompt.md",
+  "frontenddevguide.md",
+  "frontendspecs.md",
+  "frontendtechnical.md",
+  "frontendtodo.md",
+  "frontendbugs.md",
+  "roadmap.md",
+  "todo.md",
+  "bugs.md",
+]);
+const LEGACY_DOCUMENT_LITERALS = Object.freeze([
+  "web-next",
+  ".dc.html",
+  "docs/plans",
+  "docs/archive",
+  "本地合批",
+  "冻结 origin",
+  "裸推 master",
 ]);
 const STANDARDS_CONSUMERS = Object.freeze([
   "AGENTS.md",
@@ -658,6 +701,82 @@ function isCompetingStandardsPath(filePath) {
 function countLiteral(content, literal) {
   return content.split(literal).length - 1;
 }
+function normalizedDocumentBasename(filePath) {
+  return path.posix.basename(filePath).normalize("NFKC").toLowerCase().replace(/[-_ ]/gu, "");
+}
+function validateLocalDocumentLinks(fileMap, filePath, content) {
+  for (const match of content.matchAll(/\[[^\]]+\]\(([^)]+)\)/gu)) {
+    const target = match[1].trim();
+    if (/^[a-z][a-z0-9+.-]*:/iu.test(target)) continue;
+    const relativePath = target.split("#", 1)[0];
+    const resolved = relativePath
+      ? path.posix.normalize(path.posix.join(path.posix.dirname(filePath), relativePath))
+      : filePath;
+    invariant(fileMap.has(resolved), `documentation link target missing (${target}): ${filePath}`);
+  }
+}
+function validateDocumentation(fileMap) {
+  for (const filePath of STABLE_FRONTEND_DOCUMENTS) {
+    invariant(typeof fileMap.get(filePath)?.content === "string", `stable document missing: ${filePath}`);
+  }
+  for (const filePath of fileMap.keys()) {
+    if (!filePath.startsWith("docs/")) continue;
+    invariant(!filePath.split("/").includes("archive"), `documentation archive forbidden: ${filePath}`);
+    invariant(
+      !LEGACY_DOCUMENT_BASENAMES.has(normalizedDocumentBasename(filePath)),
+      `legacy document forbidden: ${filePath}`,
+    );
+  }
+
+  const activeDocuments = [
+    "README.md",
+    "AGENTS.md",
+    "agents/COMMON.md",
+    ...Object.keys(ROLE_FILES),
+    ...STABLE_FRONTEND_DOCUMENTS,
+  ];
+  for (const filePath of activeDocuments) {
+    const content = fileMap.get(filePath)?.content;
+    invariant(typeof content === "string", `active document missing: ${filePath}`);
+    for (const literal of LEGACY_DOCUMENT_LITERALS) {
+      invariant(!content.includes(literal), `legacy documentation literal (${literal}): ${filePath}`);
+    }
+    for (const match of content.matchAll(/\b(Node|npm)\s+`?(\d+(?:\.\d+){0,2})`?/gu)) {
+      const expected = match[1] === "Node" ? EXPECTED_NODE_VERSION : EXPECTED_NPM_VERSION;
+      invariant(match[2] === expected, `${match[1]} documentation version drift: ${filePath}`);
+    }
+    validateLocalDocumentLinks(fileMap, filePath, content);
+  }
+
+  const tasks = fileMap.get("docs/TASKS.md").content;
+  invariant(countLiteral(tasks, "# 前端开放任务") === 1, "task index title drift");
+  for (const section of TASK_MODULE_SECTIONS) {
+    invariant(
+      countLiteral(tasks, section) === 1,
+      `task module section count drift (${section}): ${countLiteral(tasks, section)}`,
+    );
+  }
+  const moduleSectionPositions = TASK_MODULE_SECTIONS.map((section) => tasks.indexOf(section));
+  invariant(
+    moduleSectionPositions.every(
+      (position, index) => index === 0 || position > moduleSectionPositions[index - 1],
+    ),
+    "task module section order drift",
+  );
+  const issueNumbers = [...tasks.matchAll(/(?<![A-Za-z0-9])#([1-9]\d*)\b/gu)].map((match) => match[1]);
+  const issueLinks = [...tasks.matchAll(
+    /https:\/\/git\.a-stock\.cc\/a-stock\/a-stock-frontend\/issues\/([1-9]\d*)/gu,
+  )].map((match) => match[1]);
+  invariant(
+    issueNumbers.length === issueLinks.length
+      && issueNumbers.every((number, index) => number === issueLinks[index]),
+    "task index issue identity drift",
+  );
+  invariant(
+    new Set(issueNumbers).size === issueNumbers.length,
+    "duplicate open task status",
+  );
+}
 function validateFrontendStandards(fileMap) {
   const standards = fileMap.get(FRONTEND_STANDARDS_PATH)?.content;
   invariant(typeof standards === "string", `standards entry missing: ${FRONTEND_STANDARDS_PATH}`);
@@ -721,6 +840,7 @@ function validateGovernance(fileMap) {
     "README verifier directory/branch drift",
   );
   validateRoles(fileMap);
+  validateDocumentation(fileMap);
   validateFrontendStandards(fileMap);
 }
 export function validateToolchain(nodeVersion, npmVersion) {

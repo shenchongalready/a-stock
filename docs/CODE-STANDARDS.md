@@ -1,8 +1,8 @@
 # 前端代码规范
 
 本文件是 A-stock 前端代码规范单一入口。任务 Issue 可以增加更严格的局部门，但不得
-降低本规范。架构细节参见 `FRONTEND_ARCHITECTURE.md`、`FRONTEND_TECHNICAL.md`
-和 `FRONTEND_SPECS.md`。
+降低本规范。现行结构与页面边界分别参见 `FRONTEND_ARCHITECTURE.md` 和
+`PAGESPEC.md`。
 
 本仓继承
 [共同工程规范（a-stock-deploy@b46e1f45494d56b274041a1c6f0d99656fdb605f）](https://git.a-stock.cc/a-stock/a-stock-deploy/src/commit/b46e1f45494d56b274041a1c6f0d99656fdb605f/docs/CODE-STANDARDS.md)。

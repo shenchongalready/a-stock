@@ -2,49 +2,41 @@
 
 ## 1. 权威来源
 
-- 当前 Issue 是任务范围、验收门和角色分工的最高规格。
-- `docs/CODE-STANDARDS.md` 是前端代码规范单一入口。
-- `docs/FRONTEND_ARCHITECTURE.md`、`docs/FRONTEND_TECHNICAL.md`、
-  `docs/FRONTEND_SPECS.md` 描述现行业务架构；出现历史路径时以当前 Issue 为准。
-- API 契约只从 `contracts/backend/` 的审核快照消费；跨仓缺口以 Issue 交接，
-  不在前端猜字段或补假数据。
+- 当前中文 Issue 是任务范围、验收门、回滚和角色分工的权威规格。
+- `docs/TASKS.md` 只索引未结束 Issue，不承载完整规格或历史流水。
+- `docs/CODE-STANDARDS.md` 是前端工程规范唯一入口。
+- `docs/FRONTEND_ARCHITECTURE.md` 描述现行结构与所有权；
+  `docs/PAGESPEC.md` 描述现行页面信息架构和契约消费。
+- API 只消费 `contracts/backend/` 中经审核导入的快照；契约缺口必须走跨仓 Issue。
 
-## 2. 仓库边界
+## 2. 仓库与权限边界
 
-- 本仓根目录就是前端根目录，不再嵌套 `web/`。
-- 可维护前端代码、测试、设计参考和前端文档；后端源码、迁移、Python 锁文件、
-  生产部署入口、运行凭据和真库不进入本仓。
-- `SOURCE-MANIFEST.json` 是切仓来源身份证明，不得修改。
-- 禁止读取或引入 `.ua/`、历史知识图谱、旧仓日志、备份或凭据。
+- 仓库根目录就是前端应用根目录。
+- 本仓可维护前端代码、测试、视觉资产和前端治理；不接收后端源码、数据库迁移、
+  生产部署入口、运行凭据或真库职责。
+- `SOURCE-MANIFEST.json` 是来源身份证明，不随普通开发改写。
+- 禁止读取或引入 `.ua/`、旧知识图谱、备份、凭据和其他角色的私有现场。
 
 ## 3. 固定工具链与门禁
 
 - Node `22.17.0`、npm `11.16.0`，安装使用 `npm ci`。
-- 日常完整门为 `npm run gate`；视觉变更另跑 `npm run gate:visual`。
-- 仓库治理门为 `make policy`，不得通过删测、跳过、retry、sleep 或放宽预算求绿。
-- 命令产生的 `node_modules/`、`dist/`、coverage、Playwright 报告和临时文件不得提交，
-  交付前按任务要求清理。
+- 影响分类统一为 docs、governance、application，混合变更取最高等级。
+- `make policy`、`npm run gate` 和 `npm run gate:visual` 的适用范围由当前 Issue 与
+  统一 selector 决定；不得删测、skip、retry、sleep 或放宽预算求绿。
+- 生成的依赖、构建、覆盖率、浏览器报告和临时文件不得提交。
 
-## 4. Git 与 PR
+## 4. Git、PR 与验收
 
-- Developer A/B 使用固定独立 worktree 和互不重叠的 `frontend/<task>` 分支。
-- 共享 `.git` 的 commit、rebase、merge、worktree/branch 变更严格串行；
-  操作前确认无 `index.lock` 和其他 Git 写者，完成后立即释放写槽。
-- 一任务一最终提交，只显式暂存 Issue 白名单；禁止 `git add -A`、直推 master、
-  自行合并或改写他人提交。
-- 实现者用自己的角色身份推送普通任务分支并创建中文 PR。PR 必须绑定 exact SHA，
-  等待 Frontend Architect Review 与既定验收。
+- Developer A/B 使用固定 worktree 和互不重叠的 `frontend/<task>` 分支。
+- 共享 `.git` 的写操作严格串行；操作前核对 `index.lock`，完成后立即释放写槽。
+- 一任务一最终提交，只显式暂存白名单；禁止 `git add -A`、直推 master、自行合并。
+- 实现者用本人身份创建中文 PR。流程固定为：
+  `classified CI → exact-SHA Review → integrate-ff → 独立验证 → release eligibility → finalize-ff`。
+- Architect 不自审本人治理提交；Verifier 无 Git 写权；Bot 和 Finalizer 不提供审批旁路。
 
-## 5. 证据与安全
+## 5. 证据与升级
 
-- 回报区分静态证据、测试证据、视觉证据、运行态证据和未执行项，不把推断写成通过。
-- 不读取、打印或落盘 Token、Cookie、私钥和其他凭据；敏感值不得进入日志、截图、
-  DOM、缓存或测试快照。
-- 任务未授权部署、服务重启、迁移、真库写或真实 Provider 调用时，一律不执行。
-- teardown 只清理由当前任务创建且可精确识别的临时资源，不处理用户资产。
-
-## 6. 升级原则
-
-遇到跨白名单、契约不明、身份/远端不符、基线漂移、门禁不稳定或运行态风险时，
-立即停止可变更操作，把 exact SHA、原始错误和最小事实报告给 Frontend Architect；
-仓库边界、权限或发布问题同时升级给 SRE Architect。
+- 静态、测试、视觉、性能、运行态和未执行项必须分开回报，不把推断写成通过。
+- 未授权时不部署、不重启、不迁移、不写真库、不调用真实 Provider。
+- 契约或产品口径不明交 Frontend Architect；CI、权限、远端、发布或仓库边界异常交
+  SRE Architect。需要扩大白名单时先停写并更新 Issue。
