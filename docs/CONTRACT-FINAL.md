@@ -1,8 +1,8 @@
 # CONTRACT-FINAL · 跨端契约终态(K-1~K-5)
 
 > **定位**:前后端契约的**唯一权威**(2026-07-08 固化)。前端 zod schema 以本文为准;契约变更必须**先改本文**(架构师裁定)再动码,并在文末「变更登记」追加一行。
-> 交接事务(BE-HANDOFF-*/FE-HANDOFF-*)仍走 [`FRONTEND_BACKEND_HANDOFF.md`](FRONTEND_BACKEND_HANDOFF.md);本文只管契约形状。
-> 状态标注:【已上线】端点已在 master 可调;【待上线】契约已定、实现挂在标注的任务上。
+> 跨端不再维护平行 handoff 文档；未完成事项只在 [`TASKS.md`](TASKS.md) 唯一登记，本文只管公开契约形状与能力状态。
+> 状态标注:【已上线/真核 PASS】=已有绑定 exact SHA 的实现与独立验证证据；【已实现·真核状态 UNKNOWN】=代码已在冻结来源中，但没有足够证据签真核 PASS；【目标契约】=尚未完成，必须在 `TASKS.md` 唯一登记。UNKNOWN 不得写成 PASS，也不自动授权新任务。
 
 ## K-1 候选池 CRUD 与列表【已上线,B-2】
 
@@ -84,7 +84,7 @@ GET /analytics/stocks/{ts_code}/chain-mappings
 - **不含**(投研非撮合):成交概率/滑点/市场冲击/撮合深度。行情展示字段仍可在拿不到时返 null；但**确认可执行性的硬事实不得 fail-open**：可交易性未知、账户不存在、现金未知/不足、T+1 可卖量未知/不足均形成 `status:"fail"`，聚合 `verdict:"block"`，不得省略 check、不得把超卖静默钳到 0。
 - **四方向终态矩阵（2026-07-19）**：`BUY/ADD`=增加多头暴露，使用 `can_enter`、佣金不含印花税、价格关系 `stop < price < target`、需要足额现金；`SELL/REDUCE`=减少多头暴露，使用 `can_exit`、佣金+卖出印花税、价格关系 `target < price < stop`、需要足额 T+1 `available_quantity`。`checks[]` additive 允许 `account_capacity`；旧 envelope、字段和 `ok|warn|block` 枚举不变。
 
-## K-23 决策计划—成交—复盘语义终态【规格先行·2026-07-19·ACCOUNT DECISION B/C】
+## K-23 决策计划—成交—复盘语义终态【已实现·真核 PASS·证据 `c79064ec1bf91518578efd842e73e12f2da3c998`】
 
 - **状态机**：创建只允许 `DRAFT|ACTIVE`。人工 PATCH 只允许 `DRAFT→ACTIVE|ABANDONED`、`ACTIVE→QUEUED|EXPIRED|ABANDONED`、`QUEUED→EXPIRED|ABANDONED`；`FILLED|EXPIRED|ABANDONED` 为终态，不允许任意回退或人工伪造 `FILLED`。部分成交不新增公开状态，保持 `QUEUED`；累计成交量达到计划量才由成交关联写口进入 `FILLED`。计划量缺失时首笔合法成交视为完成，保持旧卡兼容。
 - **成交关联模型**：新增内部 `trade_plan_fills`，一笔 `account_trade` 最多归属一个计划；同一 `(plan, trade)` 重试幂等，跨计划复用同一 trade 拒绝。关联必须同属主、同账户（计划账户为空时只允许首笔合法成交原子认领）、同标的、方向同组（`BUY/ADD↔BUY`、`SELL/REDUCE↔SELL`）、成交 ACTIVE、数量为正，且成交日不得早于计划创建业务日或晚于 `valid_until`。`linked_trade_id` 保留为最新一笔兼容字段；additive `filled_shares/fill_count` 与加权 `filled_price` 表示累计结果。
@@ -94,7 +94,7 @@ GET /analytics/stocks/{ts_code}/chain-mappings
 - **报告继承**：来源 `report_documents.subject_ts_code` 有值时必须与计划标的一致；不一致固定拒绝，不允许继承跨标的 citations/confidence。来源无单股 subject 的组合/宏观报告保持可用。显式 `confidence=0` 和 account/portfolio 的 None-coalesce 既有语义必须保留。
 - **复盘口径四方向**：T+N 收益方向系数 `BUY/ADD=+1`、`SELL/REDUCE=-1`；止损/止盈触发 `BUY/ADD: low≤stop, high≥target`，`SELL/REDUCE: high≥stop, low≤target`。公开端点和 envelope 不破坏；新增累计/模拟字段均为 additive。
 
-## K-7 Lab 因子验证读写分离【待上线·PERF-BATCH B-P0-2·FE-HANDOFF-016】
+## K-7 Lab 因子验证读写分离【已实现·真核状态 UNKNOWN·源提交 `6fb7887d3cf90a0d793d6f0a0d70b210fe5e114e`】
 
 ```
 GET /quant/factors/{factor_id}/validation
@@ -118,13 +118,13 @@ body = { factor_ids[], ts_codes?, start_date?, end_date?, horizon_days?, window_
 - **服务端幂等**:canonical key 覆盖 factor 集、起止/滚动窗口、全部计算参数、`validation_only`、数据共同完整日及 `query_version`；相同输入返既有 task，不新建/重派。请求体旧 `idempotency_key` 可继续传，但不能覆盖或绕过 server canonical identity。
 - **single-flight**:同 factor + 起止窗口 + horizon/window 同时只运行一份；Redis NX in-flight 标记冲突且非同 canonical 输入时返 `409 {"detail":"factor bench already running for the same factor/window"}`。worker `finally` 释放，异常退出靠 task timeout+300s TTL 自愈；Redis 不可用时 fail-open，仍由 PostgreSQL task canonical key 兜幂等。
 
-## K-8 异步任务跨时间槽 single-flight【待上线·B-P0-1 Phase A·FE-HANDOFF-051】
+## K-8 异步任务跨时间槽 single-flight【已实现·真核 PASS·证据 `d71f042079f27ea5708a6c253197d97283fae32b`】
 
 - 首批启用范围：新闻三类（`news.incremental_sync/news.event_ingest/report.event_driven`）、`market.incremental_sync`、按目标交易日的全局 pipeline（`market.research_snapshot_pipeline/event.postmarket_pipeline`）、单股任务（`factor.snapshot_refresh/report.stock_analysis`）。并发资源键不含 scheduler 时间槽，故跨槽重叠会合并。
 - 同一 concurrency resource 已有 `queued/running` 任务时：**canonical 参数相同**→复用既有 task，调度器返回 `queued=false, skipped=true, reason="single_flight_active", existing_task_id=<id>`，用户 API 沿既有成功响应 shape 返回该 task 且不重派；**canonical 参数不同**→`409 {"detail":"task already running with different parameters: <task_type> existing_task_id=<id>"}`。
 - `409` 是活跃冲突，不是服务故障；前端不得自动重试风暴，应提示已有任务运行中并继续轮询 `existing_task_id`（若调用端成功复用，则直接使用响应内 `task.id`）。任务进入 terminal 状态后资源键释放，可正常再次执行。
 
-## K-9 账户核算守恒【待上线·ACCOUNT-CONSERVATION·FE-HANDOFF-052】
+## K-9 账户核算守恒【已实现·真核 PASS·证据 `864ab0139b5aeaafed272ba0a69a21e746860328`】
 
 ```
 POST /investment-accounts/{account_id}/trades
@@ -147,7 +147,7 @@ GET /analytics/portfolio/overview?account_id=
 - `cash_flow_summary.by_type` 仅聚合 `account_cash_flows` 的人工流水，值为统一方向后的带符号金额；`inflow >= 0`、`outflow <= 0`、`net = manual_cash_balance = inflow + outflow`。中文/英文类型映射同一 canonical 枚举（例如 `出金`/`WITHDRAWAL` 均为负）。
 - 交易现金不写入人工流水：`trade_cash_delta = Σ(BUY: -(amount+fee+tax), SELL: amount-fee-tax)`；`current_cash = manual_cash_balance + trade_cash_delta`，与顶层 `current_cash` 同义。前端不得把 trade delta 再次扣加。
 
-## K-10 Tushare 单位口径与 AUM 诚实降级【待上线·UNIT-CONSISTENCY·FE-HANDOFF-056】
+## K-10 Tushare 单位口径与 AUM 诚实降级【已实现·真核 PASS·证据 `e2b8e5078fde2b27a970417eaeb575b7d8b46e92`】
 
 - `GET /quote/fund-flow/{ts_code}` 的 `points[].main_net/small_net/medium_net/big_net/super_big_net/buy_lg_amount/sell_lg_amount/buy_elg_amount/sell_elg_amount/net_mf_amount`、`latest` 同名字段及 `main_net_sum/summary` 金额字段统一为 **CNY 元**。Tushare `moneyflow` 原始万元值在入库边界转元；东财本来就是元，不二次换算。切换须与存量回填同一维护窗口完成，禁止新旧单位混存。
 - `GET /analytics/portfolio/rebalance` additive 增 `degraded: bool=false`、`degrade_reasons: string[]=[]`。TCA 必须按真实账户总资产 AUM（元）计算；AUM 不可得时禁止静默用 `1.0`，返回 `degraded=true` 且 `degrade_reasons` 含固定原因 `"AUM 不可得"`，TCA/容量不造值，其他可用优化结果仍可展示。
@@ -252,7 +252,7 @@ DELETE /config/llm/profiles/{id}?confirm=true&confirm_text=<profile name>
 - POST/PUT 请求形固定为 `{name,provider,provider_kind:"OFFICIAL"|"CUSTOM",base_url?,api_key?,model?,enabled,is_default,timeout_seconds:5..300,max_retries:0..5,confirm:true}`。创建必须提供可用 API key 与 model；更新省略/留空 `api_key` 表示保留既有密钥，不能清空后假装成功。UI 必须用 provider registry 约束官方 provider/model，CUSTOM 才开放自定义 base URL。
 - 原始 API key 只允许从密码输入提交，服务端响应只回 `has_api_key/api_key_mask`；前端 state 持久化、DOM、toast、日志、fixture 与截图严禁回显原 key。测试动作可消耗少量额度并显式告知；设默认不越属主；删除要求 `confirm=true` 且 `confirm_text` 精确等于 profile name。
 
-## K-18 资金流完整度与分时日期归属【契约锁定·正确性批·2026-07-19】
+## K-18 资金流完整度与分时日期归属【已实现·真核 PASS·证据 `47f2bc4cbf518ba053ded5f30fe62f66429cf540`】
 
 - `GET /quote/fund-flow/{ts_code}` 及其内部历史资金流消费继续使用 **CNY 元**，字段名与响应 shape 不变。任一金额源字段缺失时保持 `null`：`net_mf_amount` 仅可在大单/超大单买卖四项全部存在时推导；任一买卖净额仅在买、卖两侧均存在时推导。合法真零仍是 `0`，不得与缺失混淆。
 - `summary.count/avg/positive_rate/latest/top_*` 只消费 `main_net != null` 的有效点；缺失点不得作为 0 参与样本、均值、正流入率、事件阈值或新闻信号。响应含不完整点或请求交易日缺口时，现有 `source_quality` 返回 `"partial"` 且 `errors` 非空；不新增字段、不把 partial 冒充 primary/cached-success。
@@ -260,25 +260,25 @@ DELETE /config/llm/profiles/{id}?confirm=true&confirm_text=<profile name>
 - `GET /quote/intraday/{ts_code}` 的 shape 不变，但 `trade_date` 必须是 `today_points` 所属的已知日期，`prev_trade_date` 必须严格早于它且对应 `previous_points`。只有时分、没有来源日期的分钟点不得套用另一请求的 K 线日期；多源候选按“最新有日期候选”选当日，同日再按既有质量优先级选点，随后重新计算前一交易日与昨收。
 - 分时响应 `fetched_at` 保持既有无 offset、秒级 ISO 字符串 shape，但语义固定为 `Asia/Shanghai` 墙钟；不得使用进程本地 naive now，部署进程的 `TZ` 不得改变该字段或完整业务响应。
 
-## K-19 合成市场新闻的来源时间【契约锁定·TIME-ATTR·2026-07-19】
+## K-19 合成市场新闻的来源时间【已实现·真核 PASS·证据 `95821a79de1a6980968e6658158d718bebb4ed8b` 所在终态；登记提交 `bbd1fae8fe678887065109ff4ec0d7a7dfc77805`】
 
 - `/news` 及事件消费链的字段 shape、排序与过滤不变；由融资融券、股东人数、分红与行业资金流合成的 `NewsItem`，其标题日期与 `published_at` 必须表示该条观测的源数据日期，不得表示 worker 执行、抓取或重跑日期。
 - 源日期按各数据自身字段取值：融资融券=`trade_date`，股东人数=`end_date`，分红=`ex_dividend_date` 优先、缺失时回退 `report_date`，行业资金流=`fetched_at`。源日期缺失或非法时跳过该条，禁止以 `now/today` 补造。
 - 行业资金流 `source_quality="stale_cache"|"unavailable"` 不得进入合成新闻/事件链；历史缓存可以服务显式历史查询，但不得重新包装成“今日市场信号”。相同源快照跨执行日重跑，标题、`published_at` 与幂等身份必须稳定。
 
-## K-20 显式零值保留【契约锁定·REDLINE·2026-07-19】
+## K-20 显式零值保留【已实现·真核 PASS·证据 `95821a79de1a6980968e6658158d718bebb4ed8b` 所在终态；登记提交 `bbd1fae8fe678887065109ff4ec0d7a7dfc77805`】
 
 - 数值字段 fallback 只允许在值为 `null/None` 时发生；合法数值 `0` 不得通过 truthiness 被默认值覆盖。该原则本批锁定于：trade plan `confidence`、alert rule `cooldown_seconds`、market regime `up_ratio` 与事件影响 `final_confidence`。
 - 创建 trade plan 时，显式 `confidence=0` 优先于来源报告置信度；省略/`null` 才继承。创建 alert rule 时，显式 `cooldown_seconds=0` 必须保存 0；省略/`null` 才使用 3600。
 - `up_ratio=0` 与 `final_confidence=0` 均参与真实业务计算；未知值保持未知并走既有缺失分支，不得分别伪造为 0/1 或默认置信度。端点字段、成功信封与状态码均不变。
 
-## K-21 报告双表身份与状态终态【契约锁定·REPORT-DUAL-TABLE·2026-07-19】
+## K-21 报告双表身份与状态终态【已实现·真核 PASS·证据 `cb6ff9fcbf8063948ae51de9943f9d9504bdcda8`】
 
 - 对外报告 ID、列表/详情/撤回 tombstone、`include_first_detail` 与状态码均不变。`report_documents` 是用户公开报告身份、属主读面与可变状态的权威；`reports` 是生成/业务键 ledger，并且是 `user_id IS NULL` 系统报告的唯一存储。
 - 由系统生成的用户报告必须同时拥有一条 `reports` 与一条以 `legacy_report_id` 链接的 `report_documents`，创建与用户状态变更均须同事务、不可半成功。用户公开 ID 继续取 document id，内部/兼容字段继续保留 legacy report id；系统报告严禁写入用户 document 列表。
 - `legacy_report_id IS NULL` 的纯 document 是合法历史/外部报告，只由 document 管理，不补造 report。已声明 linked 的 document 若对应 report 缺失，写状态必须失败并回滚，禁止返回成功后继续扩大漂移。RETRACTED 仍为 200 tombstone，默认列表仍排除，ARCHIVED/RETRACTED 的 linked 两表状态必须一致。
 
-## K-22 事件报告的时间与批次范围【契约锁定·TIME-ATTR·2026-07-19】
+## K-22 事件报告的时间与批次范围【已实现·真核 PASS·证据 `cb6ff9fcbf8063948ae51de9943f9d9504bdcda8`】
 
 - 事件驱动报告中的“本轮”正文只允许读取本轮 extractor 返回的 event IDs 所属、且按既有用户可见规则过滤后的 impacts；不得拿全局最新 impacts 填充本轮报告。空 event IDs 必须产生诚实空态，不能回退全局历史。
 - 个股分析报告中的“过去 7 天事件”以该报告价格上下文的 `latest_trade_date` 为 as-of，只含该日与此前 6 个自然日，且排除 as-of 次日及更晚事件。缺失合法行情日时以 `Asia/Shanghai` 当日作 fallback，不得随进程 `TZ` 改变。
@@ -291,34 +291,34 @@ DELETE /config/llm/profiles/{id}?confirm=true&confirm_text=<profile name>
 - 固定权重组合回测不得把某标的晚开始前的缺失权重或首次出现算成收益。输出曲线从所有正权重标的共同可计算日开始，首点净值为 1.0；晚开始/缺失必须在现有 coverage 中诚实标 partial/no-data，共同起点后的缺 bar 以上一有效复权净值持有处理。
 - A 股执行回测的结束平仓与普通卖出同样受 T+1、有效价格与跌停约束。无合规下一交易日时保留 open position，不得伪造闭合交易、退出日期、卖出费税或胜负；外部 curve/trades/execution/summary shape 保持兼容。
 
-## K-25 待办最终一致性与回测净统计【契约锁定·正确性批·2026-07-20】
+## K-25 待办最终一致性与回测净统计【已实现·真核 PASS·证据 `3f0e58e579a3caf891bd5d881a6d5310c6a04cbc`】
 
 - `REPORT_DONE`/`EVENT_HIT` 的即时生产仍为报告或事件影响提交后的 best-effort 副作用；其失败不得回滚已经提交的报告/影响，但系统必须以已提交事实做有界、幂等补偿。补偿只创建缺失 `(user_id,source_type,source_id)`，不得覆盖既有 action；系统/失败/撤回报告、无关用户与超过 7 日的事件影响不进入补偿。
 - 报告/事件/action 的公开字段、状态和 HTTP 契约不变。重复或并发补偿至多产生每个用户×来源一条 action；补偿 SQL 失败必须显式令该次调度失败，不能以零创建冒充成功。
 - 量化回测的 lookback 仅用于指标预热，不能在请求 `start_date` 前形成仓位、损益、费用或交易。请求区间首点以 `initial_capital` 起算，首个区间内收盘信号最早在下一有效交易 bar 执行；曲线、摘要和交易均不得携入预热期状态。
 - `trades[].pnl/pnl_pct` 保持毛价差语义，`commission` 保持该闭合交易买卖双边总成本，字段 shape 不变；`summary.wins/win_rate`、Monte Carlo 与 walk-forward 胜率统一按 `pnl-commission` 的净收益判定。净收益为零不算赢，bootstrap 与收益/Sharpe 继续以已扣费 equity 为准。
 
-## K-26 VERIFYING 恢复与影子账户样本外可比性【契约锁定·正确性批·2026-07-20】
+## K-26 VERIFYING 恢复与影子账户样本外可比性【已实现·真核 PASS·证据 `00ad3d3dce9d5b0b3e5309a7b8e7c2d5db56a025`】
 
 - watchlist 公共 stage 枚举不新增失败态，普通生命周期转移继续 forward-only。唯一补偿例外：ACTIVE+VERIFYING 行在无同属主同代码 active `report.stock_analysis` 任务时，可由系统恢复扫描以 CAS 回到 CANDIDATE；终态失败/取消可即时恢复，无任务或“任务成功但无报告”须越过内部宽限。若用户报告权威表 `report_documents` 已存在同属主同 `subject_ts_code` 的非撤回 `stock_analysis`，则事实优先，扫描把该行推进 VERIFIED，不得回退到单查 legacy `reports`。其他 stage、ARCHIVED/非 ACTIVE 与跨属主数据不得改变；公开 watchlist/task/report shape 不变。
 - 影子账户分析必须采用互斥的纯时间训练窗和评估窗：策略规则、参数、股票池与证据只读训练窗；实际对照和影子回测只覆盖评估窗，执行不得早于 `evaluation_start`。样本不足必须失败并不落成功结果，禁止退化为全期同训同测。inferred provenance 可 additive 暴露切分政策和 train/eval 起止、行数、roundtrip 数；规则 source 只能指训练行。
 - `actual_vs_shadow` 的既有指标项和 `{actual,shadow,delta}` 键保留，并可 additive 增 `comparable/reason/actual_basis/shadow_basis`。只有定义、费用和采样基础一致的指标才允许计算 delta；当前实际收益率与影子 equity return、实际逐交易非年化 Sharpe 与影子日收益年化 Sharpe不可比，二者 delta 必为 null。win_rate 仅在双方均按扣费后闭合交易且评估 universe 被训练 universe 覆盖时可比；空值或不可比不得补 0。
 - POST 任务信封、GET 属主隔离、shadow account 顶层字段与数据库 schema 不变；嵌套 additive 元数据和既有 delta nullable 属兼容演进。前端如消费 delta，必须把 null 渲染为不可比/短横线而非 0。
 
-## K-27 完整停机补偿与 A 股调度日历【契约锁定·正确性批·2026-07-20】
+## K-27 完整停机补偿与 A 股调度日历【已实现·真核 PASS·证据 `533ccd82f85abb558662a33c0cf00eabccc01237`】
 
 - `data.catchup_once` 的 `factor_snapshot_catchup` / `event_validation_catchup` action ID 保持兼容，但其执行单位分别升级为完整 canonical `market.research_snapshot_pipeline` 与 `event.postmarket_pipeline`。核心数据推进后须按最终数据库边界动态重算；首个叶子新鲜不得冒充下游快照、收益、验证或 event-study 完整。链内失败立即停止该链，独立 action 可继续，父任务最终状态必须反映任一子链失败；公开任务信封、payload 隔离和错误净化不变。
 - 自动 scheduler 的 `skip_holidays=true` 统一表示 SSE `trade_calendar.is_open=1`，并同时约束 cron 与 interval 槽。`alert_evaluation` 只在上海交易日的 `[09:30,11:30]`、`[13:00,15:00]` 以 5 分钟确定性槽自动运行；非法时段不创建 job/task，不以执行后 SKIPPED 充数。日历缺失/故障 fail-closed，manual trigger 不受自动时段限制。
 - `postmarket_fundamental_incremental` 每个上海自然日 22:00 均运行，VIP ann-date payload 与幂等键使用同一 claimed slot 的上海日期（跨午夜补槽不漂到执行日），从而覆盖周末披露；manual 无 slot 时使用显式日期或上海当前日。工作日四表、重试及逐股 fallback 语义不变。scheduler 注册数不因该修复增加，公共 API/响应 shape 与数据库 schema 不变。
 
-## K-28 风险数据诚实与告警规则不变量【契约锁定·正确性批·2026-07-20】
+## K-28 风险数据诚实与告警规则不变量【已实现·真核 PASS·证据 `2447508af00232ed510282c0eb56f905228d8ed1`】
 
 - 非空组合的全部持仓因子计算失败时，风险结果必须显式降级：`freshness=degraded`、`data_as_of=null`、confidence 为 LOW/0，并保留按持仓权重计入缺失的占位证据；不得把“没有任何成功因子”解释为 fresh 或中等置信度。部分失败按真实失败权重降低置信；空账户/100% 现金是合法真空，但零压力损失不得生成虚假 MEDIUM risk driver。现有风险字段不删不改，可 additive 暴露 `degraded/degrade_reasons/input_version`。
 - 组合风险快照命中必须绑定实际输入版本，至少覆盖账户/现金、持仓、成交、持仓因子文档与报价证据；同一输入稳定，任一承重输入变化必须使旧 Redis/DB snapshot 失效。个股报告输入质量同时核 table-wide 与目标 `ts_code` 覆盖，最终状态取最坏值；目标股无必需数据时不得继承全市场 MAX 而显示 fresh/OK。允许 bump 内部 query version 和 additive `target_gate`，不改变 HTTP 信封、状态码或既有字段语义。
 - ACTIVE 告警规则必须满足类型不变量：四类价格阈值规则的 threshold 为正；成本跌破规则必须绑定当前用户明确账户，cost threshold 可为合法 0；估值分位与重大负面事件可继续使用既有默认。PAUSED 可保存不完整草稿，但激活时必须重新校验。成本评估只读指定 `user+account+ts_code` 持仓，禁止跨账户“最新一条”猜测。
 - 事件告警 lookback 统一按上海墙钟裁 `[now-lookback, now]`，同一绝对时刻不得随进程 TZ 改变或纳入未来事件。`valid_until` 早于上海业务日的 ACTIVE 规则须在评估轮次内批量转 EXPIRED，且不再产生 eval/trigger/action/notify；当日仍可评估。cooldown=0、分页、price basis、属主隔离、通知/action 既有外形与 scheduler job 数保持。
 
-## K-29 公告洞察与非 TaskRun 错误的公开投影【契约锁定·安全批·2026-07-20】
+## K-29 公告洞察与非 TaskRun 错误的公开投影【已实现·真核 PASS·证据 `ea32adecb08fcd8fbd18690c55c7899f3647266c`】
 
 - `GET /analytics/stocks/{ts_code}/announcement-insights` 的成功信封、列表语义、排序、`limit` 与查询次数不变；不新增单行端点。公开 `data[]` 顶层只允许 `id/news_id/announcement_id/ts_code/stock_name/announcement_type/title/key_points/metrics/risk_level/parsed_at`，其他数据库列和未来未知键默认删除。内部查询、表与报告生成链可继续读取完整原始行，公开投影不得反向覆盖或删改内部诊断数据。
 - 公开 `metrics` 采用正向 allowlist。业务字段只允许当前抽取数组 `amounts/percentages/shares/dates` 与兼容数值 `dividend_ratio/yield_pct/revenue_yoy/profit_yoy/amount`；解析元数据只允许枚举值 `parse_status=parsed|metadata_only|no_pdf_url|empty_text|download_failed|parser_unavailable|parse_failed` 及非负整数 `page_count/parsed_pages`。类型不符、非有限数、未知状态、未知键及嵌套对象全部省略。`pdf_url/pdf_path/parser/parser_available/parse_error/warnings/evidence_snippets/parse_depth/text_chars/value_score/value_tier/score_reasons/pdf_required/full_pdf_policy` 明确禁止公开；安全修复允许删除这些历史误公开字段，不视为破坏性契约变更。
@@ -349,14 +349,14 @@ DELETE /config/llm/profiles/{id}?confirm=true&confirm_text=<profile name>
 - `GET /decision-journal` 的 `data.summary` additive 增 `total_realized_pnl`，精确定义为 `SUM(realized_pnl) FILTER (WHERE status='FILLED')`，与同一属主及 `ts_code/start_date/end_date` 过滤完全一致。SQL `SUM` 自然跳过 null；无 FILLED 或全部 FILLED 尚未核算时为 `null`，合法总和 `0` 必须保留为数值零。不得用 `avg_realized_pnl×filled_plans` 反推，不新增查询或改变既有均值、采纳率、by_symbol/recent。
 - OpenAPI 声明与既有运行时对齐：`TradePlanListResponse={rows,total,limit,offset}`；`AlertRuleListResponse={rows,total,limit,offset,price_basis}`，不再声明不存在的 `items`。本项只改声明，不得让 route/service 经过新的强制序列化，也不得改变空/非空分页 JSON。`AlertRule` 模型同时显式声明上述新旧距离字段及单位枚举；运行时仅允许 K-32 明示的 additive 距离字段变化。
 
-## K-33 因子证据版本、解禁窗口、通知终态与研报任务属主【契约锁定·2026-07-21】
+## K-33 因子证据版本、解禁窗口、通知终态与研报任务属主【已实现·真核 PASS·证据 `856e63c53aa5389a700ec3b205653c3a4f93bba0`】
 
 - `/quant/factors` 与 factor research conclusions 的公共 IC 证据只承认风险模型中性化、超额收益口径，并必须携带该口径的 canonical `query_version`。factor-zoo/raw bench 可继续返回其原始验证结果，但不得覆盖或被目录误认成中性化 cache；执行顺序不得改变目录结论。来源不可判定的存量 `v1` 不得重标，按 unavailable 诚实降级，公共字段 shape 不变。
 - capital snapshot 的 unlock `summary` 以参数 `days` 定义上海自然日闭区间 `[today,today+days]`；`upcoming_count/upcoming_market_cap/next_free_date` 必须来自同一集合，`next_free_date` 为最近合法日期。原始 `items`、错误降级和响应 shape 不变。
 - alert trigger 的 `notify_status` 语义固定为：无需发送 `SKIPPED`、所有选定渠道成功 `SENT`、成功与失败并存 `PARTIAL`、全部失败或通知层异常 `FAILED`。`POST /notifications/send-report` 的 `{report_id,any_ok,results}` 不增删字段；只有全渠道成功可推进报告为 SENT，部分/全失败不覆盖原报告状态。逐渠道通知审计状态保持原真值。
 - `research.pdf_analysis` 的异步成功包含 PDF 解析与对象归档/注册均成功；归档失败必须进入任务 retry/final failed，不能返回 succeeded。`POST /research/insights/{info_code}/async` 现在要求登录，TaskRun 归当前用户；同用户同 canonical 幂等单派发，不同用户隔离，公开 enqueue task 与公共任务三出口一致为 `payload=null` 且隐藏 lease/fencing 字段。属主轮询 200、非属主 404、admin 可查；派发/执行异常只公开集中净化文案与可信 reference。
 
-## K-34 信号、可交易性与新闻事件正确性【契约锁定·2026-07-21】
+## K-34 信号、可交易性与新闻事件正确性【已实现·真核 PASS·证据 `930216d4b501081fe07ae2e0f18a66486f687fc5`】
 
 - 技术指标边界固定为：平盘 RSI=50、纯上涨=100、纯下跌=0；零宽 Bollinger 不构成突破，等于轨道不算突破，上/下轨信号互斥。market style 的市值与估值分桶分别使用各自有效样本。上述只纠正内部结论，不改变既有公开 field set。
 - 推荐统计保留 `avg_return` 的原始收益语义，additive 新增 `direction_adjusted_return`：BUY 取实际收益原值，SELL/REDUCE 取反，WATCH/HOLD/无方向排除，合法零参与，空集合为 `null`；counts 与 win-rate 不变。可执行建议 fail-closed：BUY/ADD 必须明确 `can_enter=true`，SELL/REDUCE 必须明确 `can_exit=true`；异常、空值、缺失或 false 都不得写入可执行推荐。
@@ -378,7 +378,7 @@ DELETE /config/llm/profiles/{id}?confirm=true&confirm_text=<profile name>
 - **CMRA**：仍取最近最多 12 个 21-session excess-return 月桶；对最近 1..12 月形成累计路径 `Z_k`，CMRA=`max(Z_k)-min(Z_k)`。不足样本与 null 规则不变；repository 预计算与 quant fallback 对相同输入必须逐值一致。
 - **兼容与诚实性**：所有改动只增 period/provenance/status 可观测字段并纠正数值；不删除旧字段、不改变默认 endpoint/envelope/属主语义。输入行不得因投影被修改。missing/partial/insufficient 不补默认值、不伪装完整；响应模型/OpenAPI 必须与实际 additive 字段一致。
 
-## K-37 账户 CSV 导入与手工成交软撤销【目标契约锁定·待实现】
+## K-37 账户 CSV 导入与手工成交软撤销【已实现·真核 PASS·证据 `66228405d2416d13b838b14015c74180a253821b`】
 
 > 本节只锁 K-37 的公开账户契约。它不授权前端在后端真核前开放入口，也不改变“系统永不下真实订单”的执行边界。
 
@@ -390,7 +390,9 @@ DELETE /config/llm/profiles/{id}?confirm=true&confirm_text=<profile name>
 - **手工/导入边界**：`import_batch_id IS NOT NULL` 的成交不得逐笔撤销，固定 409 `detail.code="IMPORTED_TRADE_REQUIRES_BATCH_REVERT"`；用户应调用 batch revert。非属主/不存在同形 404。首次撤销的条件更新与账户重放同事务；并发只有一个请求返回 `reverted=true`，其余读取终态并幂等 200。trade plan fill/review 等历史引用保留，不级联删除。
 - **成交读取**：`GET /investment-accounts/trades` additive 增 `include_reverted=false`；默认值下旧 ACTIVE 结果与排序保持兼容，显式 true 才返回 ACTIVE+REVERTED。`AccountTrade` additive 增 `status:"ACTIVE"|"REVERTED"` 与 `updated_at`，不得公开 `trade_fingerprint/import_batch_id`。合法零和既有 reason/source 保留。
 
-## K-35 账户归因快照与异步刷新【目标契约锁定·ATTRIBUTION-SNAPSHOT-V1-A INTERNAL SHADOW / 用户切换未上线】
+## K-35 账户归因快照与异步刷新【目标契约·Phase A 真核 PASS / 普通用户切换未上线】
+
+> 未完成任务：`ATTRIBUTION-SNAPSHOT-V1-PUBLIC`；唯一状态登记见 [`TASKS.md`](TASKS.md#attribution-snapshot-v1-public)。内部 Phase A 实现提交为 `8f431b85fbfbd2cc933d53a9e7eb6a172c5fc2c7`，合批真核 actual master 为 `bcde4bbdd8a8cc94ff2f041833e5308aaad960fb`；这些证据不授权普通用户切换。
 
 > 本节锁定的是归因重设计的**未来公开契约**；普通用户 snapshot GET/refresh 仍未上线。同步 R5 pack 已安全回退；旧同步 GET 也只是过渡实现，不获得性能 PASS。迁移 113 的 `attribution_market_returns` 是已验证的精确市场收益事实，继续保留；不得复活迁移 096 已退役的 `attribution_report_snapshots`。2026-07-25 Entry 已 COMPLETE，唯一选择 immutable versions + mutable current state + independent attempt ledger；现只授权 `ATTRIBUTION-SNAPSHOT-V1-A` 内部 storage/input-generation/fenced worker/admin-only shadow，以下公开字段与普通用户行为不得因 Phase A 改变。
 
@@ -406,7 +408,9 @@ DELETE /config/llm/profiles/{id}?confirm=true&confirm_text=<profile name>
 - **发布栅栏**：后端可先落存储、worker 与只读 API，但在前端明确消费 `availability/freshness`、能可见标出 stale/partial/unknown 前，不得把 stale last-good 对普通用户开放为貌似新鲜的现役结果。旧 `available` 兼容映射为：complete/partial 且确有结果时为 true，unavailable 为 false；前端不得只看 `available` 隐去 freshness。
 - **边界与禁止项**：归因保持 advisory/read-only，不产生订单或账户写。禁止以 direct-row 快路继续维持同步重型 GET，禁止放宽已锁性能门、R6 native arrays/NumPy、GUC、隐藏截断、默认窗口缩短、偶然缓存命中、跨属主/窗口复用、失败覆盖 last-good、失败冒充 partial，亦不得为性能再建 migration 114、普通索引或重复 primitive，除非新的 snapshot initiative 经独立规格和真实证据重新授权。
 
-## K-35 新闻搜索专用读模型【目标契约锁定·DEFER NEWS SEARCH / 尚未上线】
+## K-35 新闻搜索专用读模型【目标契约·DEFER NEWS SEARCH / 尚未上线】
+
+> 未完成任务：`NEWS-SEARCH-READ-MODEL-V1`；唯一状态登记见 [`TASKS.md`](TASKS.md#news-search-read-model-v1)。
 
 > 本节锁定的是 `NEWS-SEARCH-READ-MODEL-V1` 的**未来目标契约**，不是当前运行态能力，也不授权 migration 114、外部搜索引擎或开发。当前 `/news/search` 的短词/宽词、FTS/title substring/summary substring/title similarity 四臂各 5000、总池 20000、公共过滤顺序、ranking 公式、page2/cursor 与无 query 旧径继续以上文 K-34 契约为准；R1/R2 性能失败不得改写成语义 PASS。
 
@@ -418,7 +422,7 @@ DELETE /config/llm/profiles/{id}?confirm=true&confirm_text=<profile name>
 - **发布与回滚**：只读端只能使用已验证的 active generation。切换顺序固定为影子双读→全量逐字对拍→增量积压为零→原子切 active generation；至少保留上一 generation 直至完成回滚演练。新 generation 构建失败或增量落后时继续返回 last-good，并通过 `freshness/coverage/data_as_of/generated_at/error_reference` 诚实可见；不得切换半成品。旧四臂 PostgreSQL 读面只可用于影子验证和有期限兼容，正式切换后不得作为请求内慢查询 fallback。
 - **激活门与禁止项**：重新激活必须另立 `NEWS-SEARCH-READ-MODEL-V1` 规格；开发准入完整 service P95 `≤400ms`，发布门 `<500ms`，并同时通过 SQL/传输上限、逐字等价、cursor fencing、writer 单 owner、outbox 幂等、last-good、切换/回滚和故障恢复真门。禁止继续调 GiST signature、GUC、普通 trigram/FTS 索引或现有四臂 SQL；禁止最短 query、365/730 日窗口、隐藏更小候选上限、查询缓存冒充 owned/versioned 读模型、新 generation 未追平即切换、失败覆盖 last-good或把公共过滤移到臂上限之后。`DEFER NEWS SEARCH` 不阻塞 K-37 及其后续无关批次。
 
-## K-38 账户列表可信估值【待上线·BE-HANDOFF-043】
+## K-38 账户列表可信估值【已实现·真核 PASS·证据 `bcde4bbdd8a8cc94ff2f041833e5308aaad960fb`】
 
 `GET /investment-accounts` 保持既有 `ApiEnvelope[list[InvestmentAccount]]`、账户排序和全部旧字段；顶层 `market_value` 继续表示 ACTIVE `account_positions.market_value` 的持久化汇总，禁止静默改成请求时估值。每个账户 additive 新增封闭对象：
 

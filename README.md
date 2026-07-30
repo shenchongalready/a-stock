@@ -17,6 +17,7 @@
 | `contracts/` | 后端公开契约产物 |
 | `tests/` | 单元、集成和真库测试 |
 | `agents/` | 模型无关的角色规则 |
+| [Backend 文档入口](docs/README.md) | 当前架构、任务、契约与规范导航 |
 | [Backend 工程与文档规范](docs/CODE-STANDARDS.md) | Backend 唯一工程与文档规范 |
 | `.gitea/` | 中文 Issue 与 PR 模板 |
 | `scripts/check_repository_policy.py` | 仓库边界和来源完整性门 |
@@ -74,4 +75,4 @@ git diff --check <base>...HEAD
 - 运维仓消费已批准的 release SHA 和迁移清单；本仓不提供生产部署入口。
 - 跨仓变化先建立对应 Issue，记录提供方 SHA、消费方验证和回滚边界；不得靠未提交文件或口头约定传递。
 
-当前治理阶段和后续任务见 [后端仓路线图](docs/ROADMAP.md)。
+当前模块边界见 [Backend 当前架构](docs/ARCHITECTURE.md)，未完成事项见 [Backend 未完成任务](docs/TASKS.md)。

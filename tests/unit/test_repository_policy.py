@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "4cd278c2c88019f90495effc0dd635b254dce8a3"
 POLICY_PATH = ROOT / "scripts/check_repository_policy.py"
+IMPACT_SELECTOR_PATH = ROOT / "ci/ci_select_backend_changes.sh"
 
 
 def _load_policy():
@@ -56,6 +57,7 @@ def _copy_governance(tmp_path: Path) -> Path:
     paths = (
         policy.CHINESE_FIRST_PATHS
         | set(policy.ROLE_SPECS)
+        | set(policy.DOCUMENTATION_REQUIRED_PATHS)
         | {
             "agents/COMMON.md",
             ".gitea/issue_template/config.yml",
@@ -66,6 +68,7 @@ def _copy_governance(tmp_path: Path) -> Path:
         target = copied / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+    shutil.copytree(ROOT / "docs/licenses", copied / "docs/licenses")
     return copied
 
 
@@ -90,7 +93,10 @@ def _copy_frozen_repository(tmp_path: Path) -> Path:
 
 
 def test_repository_policy_accepts_current_tree() -> None:
-    assert policy.collect_violations(ROOT) == []
+    assert policy.collect_violations(
+        ROOT,
+        allow_detached_head=True,
+    ) == []
 
 
 def test_tracked_ignored_venv_credential_fails_closed(tmp_path: Path) -> None:
@@ -327,6 +333,244 @@ def test_backend_code_standards_are_unique_and_complete() -> None:
     assert standards.count(policy.SHARED_CODE_STANDARDS_URL) == 1
     for heading in policy.BACKEND_STANDARD_REQUIRED_SECTIONS:
         assert standards.count(f"{heading}\n") == 1
+
+
+def test_backend_documentation_structure_is_current_and_singular() -> None:
+    assert policy.validate_documentation_structure(ROOT) == []
+    assert set(policy.DOCUMENTATION_REQUIRED_PATHS) <= {
+        path.relative_to(ROOT).as_posix()
+        for path in ROOT.rglob("*")
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize(
+    ("relative", "expected_code"),
+    [
+        ("docs/TASKS.md", "documentation.required:"),
+        ("docs/ARCHITECTURE.md", "documentation.required:"),
+        ("docs/CODE-STANDARDS.md", "documentation.required:"),
+        ("docs/CONTRACT-FINAL.md", "documentation.required:"),
+    ],
+)
+def test_backend_documentation_stable_entries_fail_closed(
+    tmp_path: Path,
+    relative: str,
+    expected_code: str,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    (copied / relative).unlink()
+
+    errors = policy.validate_documentation_structure(copied)
+    assert any(item.startswith(expected_code) and relative in item for item in errors)
+
+
+@pytest.mark.parametrize(
+    ("relative", "content"),
+    [
+        ("docs/BACKEND_TODO.md", "# 旧任务台账\n"),
+        ("docs/BACKEND-MASTER.md", "# 旧主台账\n"),
+        ("docs/archive/history.md", "# 历史归档\n"),
+        ("docs/audits/evidence.md", "# 旧审计快照\n"),
+    ],
+)
+def test_backend_documentation_legacy_ledgers_fail_closed(
+    tmp_path: Path,
+    relative: str,
+    content: str,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    candidate = copied / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.write_text(content, encoding="utf-8")
+
+    errors = policy.validate_documentation_structure(copied)
+    assert any(item.startswith("documentation.legacy_") for item in errors)
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "## API 与契约",
+        "## 数据与迁移",
+        "## Worker 与 scheduler",
+        "## 研究与量化",
+        "## 账户与核算",
+        "## 新闻与外部 Provider",
+        "## 工程治理",
+    ],
+)
+def test_backend_task_modules_fail_closed(
+    tmp_path: Path,
+    section: str,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    tasks = copied / "docs/TASKS.md"
+    tasks.write_text(
+        tasks.read_text(encoding="utf-8").replace(f"{section}\n", "", 1),
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_documentation_structure(copied)
+    assert any(
+        item.startswith("documentation.section:") and section in item
+        for item in errors
+    )
+
+
+def test_backend_task_id_and_status_are_unique_and_nonterminal(
+    tmp_path: Path,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    tasks = copied / "docs/TASKS.md"
+    original = tasks.read_text(encoding="utf-8")
+    tasks.write_text(
+        original
+        + "\n### DOCS-RESET-BE-001\n\n"
+        + "- 状态：PASS\n"
+        + "- 状态：IN_PROGRESS\n",
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_documentation_structure(copied)
+    assert any(item.startswith("documentation.task_duplicate:") for item in errors)
+    assert any(item.startswith("documentation.task_status:") for item in errors)
+
+
+def test_backend_task_state_cannot_move_to_parallel_document(
+    tmp_path: Path,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    architecture = copied / "docs/ARCHITECTURE.md"
+    architecture.write_text(
+        architecture.read_text(encoding="utf-8")
+        + "\n### PARALLEL-TASK\n\n- 状态：BACKLOG\n",
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_documentation_structure(copied)
+    assert "documentation.task_state_outside: docs/ARCHITECTURE.md" in errors
+
+
+def test_backend_documentation_rejects_legacy_reference_and_workflow(
+    tmp_path: Path,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    readme = copied / "docs/README.md"
+    readme.write_text(
+        readme.read_text(encoding="utf-8")
+        + "\n旧入口 docs/archive 与本地 master 是权威。\n",
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_documentation_structure(copied)
+    assert any(
+        item.startswith("documentation.legacy_reference:") for item in errors
+    )
+    assert any(
+        item.startswith("documentation.legacy_workflow:") for item in errors
+    )
+
+
+def test_retired_contract_snapshot_has_no_backend_runtime_consumer() -> None:
+    retired_name = "FE-HANDOFF-026-" + "contract-snapshot.md"
+    backend_consumer_roots = [
+        ROOT / ".gitea",
+        ROOT / "ci",
+        ROOT / "scripts",
+        ROOT / "src",
+        ROOT / "contracts",
+        ROOT / "README.md",
+        ROOT / "docs/README.md",
+        ROOT / "docs/ARCHITECTURE.md",
+        ROOT / "docs/API-ENDPOINT-GUIDE.md",
+    ]
+    matches: list[str] = []
+    for root in backend_consumer_roots:
+        candidates = [root] if root.is_file() else root.rglob("*")
+        for candidate in candidates:
+            if not candidate.is_file() or candidate.is_symlink():
+                continue
+            if candidate in {POLICY_PATH, IMPACT_SELECTOR_PATH}:
+                continue
+            try:
+                text = candidate.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            if retired_name in text:
+                matches.append(candidate.relative_to(ROOT).as_posix())
+    assert matches == []
+
+
+def test_backend_documentation_local_links_fail_closed(tmp_path: Path) -> None:
+    copied = _copy_governance(tmp_path)
+    guide = copied / "docs/API-ENDPOINT-GUIDE.md"
+    guide.write_text(
+        guide.read_text(encoding="utf-8")
+        + "\n[不存在的稳定入口](missing-document.md)\n",
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_documentation_structure(copied)
+    assert any(
+        item.startswith("documentation.local_link_missing:")
+        and "missing-document.md" in item
+        for item in errors
+    )
+
+
+@pytest.mark.parametrize("mutation", ["missing", "unknown"])
+def test_contract_target_task_reference_fails_closed(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    copied = _copy_governance(tmp_path)
+    contract = copied / "docs/CONTRACT-FINAL.md"
+    text = contract.read_text(encoding="utf-8")
+    reference = policy.CONTRACT_TASK_REFERENCE_RE.search(text)
+    assert reference is not None
+    task_id = reference.group(1)
+    if mutation == "missing":
+        text = text.replace(
+            f"> 未完成任务：`{task_id}`；",
+            "> 未完成事项尚未登记；",
+            1,
+        )
+        expected_code = "documentation.contract_task_reference:"
+    else:
+        text = text.replace(
+            f"`{task_id}`；",
+            "`UNREGISTERED-CONTRACT-TASK`；",
+            1,
+        )
+        expected_code = "documentation.contract_task_missing:"
+    contract.write_text(text, encoding="utf-8")
+
+    errors = policy.validate_documentation_structure(copied)
+    assert any(item.startswith(expected_code) for item in errors)
+
+
+def test_contract_target_task_reference_is_generic(tmp_path: Path) -> None:
+    copied = _copy_governance(tmp_path)
+    task_id = "FUTURE-CONTRACT-CAPABILITY"
+    tasks = copied / "docs/TASKS.md"
+    tasks.write_text(
+        tasks.read_text(encoding="utf-8")
+        + f"\n### {task_id}\n\n- 状态：HOLD\n",
+        encoding="utf-8",
+    )
+    contract = copied / "docs/CONTRACT-FINAL.md"
+    contract.write_text(
+        contract.read_text(encoding="utf-8")
+        + "\n## 通用未来能力【目标契约】\n\n"
+        + f"> 未完成任务：`{task_id}`；唯一状态登记见 TASKS。\n",
+        encoding="utf-8",
+    )
+
+    errors = policy.validate_documentation_structure(copied)
+    assert not any(
+        item.startswith("documentation.contract_task_") for item in errors
+    )
 
 
 @pytest.mark.parametrize(
@@ -849,7 +1093,13 @@ def test_makefile_rejects_production_entrypoints(tmp_path: Path) -> None:
 
 def test_cli_reports_pass() -> None:
     completed = subprocess.run(
-        ["python3", str(POLICY_PATH), "--root", str(ROOT)],
+        [
+            "python3",
+            str(POLICY_PATH),
+            "--root",
+            str(ROOT),
+            "--allow-detached-head",
+        ],
         check=False,
         capture_output=True,
         text=True,

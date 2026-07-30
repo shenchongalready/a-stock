@@ -1,8 +1,8 @@
-# 后端端点选型指南（给前端 · 2026-06-30）
+# 后端端点选型指南（给前端）
 
-> **用途**：让前端**对着这份表自查、纠正调用、挑最合适的端点**。后端约 284 个路由端点散在 22 个路由文件，本指南按业务域归类，每端点给**作用 + METHOD path + 响应模型 + 鉴权 + 备注**，并标出**重叠 / 废弃**。
-> **完整字段级 schema 不在此重抄**——以 `http://127.0.0.1:8000/openapi.json` 为准（DM-3 后每端点带显式 `ApiEnvelope[<Model>]` 契约）；字段级 zod 对照见 `docs/backend/FE-HANDOFF-026-contract-snapshot.md`。本指南补的是 OpenAPI 没有的**「作用 + 该用哪个别用哪个」**。
-> 本文档是**人读选型指南、非契约真相源**；契约真相=openapi.json + `web/src/api/types|schemas`。
+> **用途**：让前端**对着这份表自查、纠正调用、挑最合适的端点**。路由 method/path 的完整集合与数量以版本控制内的 `contracts/api-route-manifest.json` 为准；本指南只按业务域解释**作用 + METHOD path + 响应模型 + 鉴权 + 备注**，并标出**重叠 / 废弃**。
+> **完整字段级 schema 不在此重抄**——以运行时 `/openapi.json`、`contracts/api-route-manifest.json` 和对应 response model 为机器真相；跨端公开语义以 [`CONTRACT-FINAL.md`](CONTRACT-FINAL.md) 为唯一权威。本指南补的是 OpenAPI 没有的**「作用 + 该用哪个别用哪个」**。
+> 本文档是**人读选型指南、非契约真相源**；字段或行为变化必须先走权威契约和 Gitea Issue。
 
 ---
 
@@ -275,4 +275,4 @@ CRUD：`GET/POST /research-portfolios`、`GET/PUT/DELETE /research-portfolios/{i
 2. **按 §1 速查纠正选型**（尤其 risk-exposure/attribution/backtest/rebalance 别混、快捷 vs 完整、读 vs 入库、实时 vs 收盘）。
 3. **重活查有没有 `/async` 版**，有就走 async + `/tasks/{id}` 轮询。
 4. **字段级 shape 对 openapi.json**（`/openapi.json`）自查请求/响应，本表只给作用 + 选型。
-5. 发现端点作用不清/疑似缺口 → 走 `docs/backend/FRONTEND_BACKEND_HANDOFF.md` 提 `FE-HANDOFF-*`。
+5. 发现端点作用不清或疑似缺口 → 建立 Backend Gitea Issue；涉及公开语义时先更新 `CONTRACT-FINAL.md`，未完成状态只登记到 `TASKS.md`。

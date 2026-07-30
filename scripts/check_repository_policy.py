@@ -66,8 +66,12 @@ STATIC_GOVERNANCE_PATHS = {
     "agents/COMMON.md",
     *ROLE_SPECS,
     "README.md",
+    "docs/README.md",
+    "docs/TASKS.md",
+    "docs/ARCHITECTURE.md",
     "docs/CODE-STANDARDS.md",
-    "docs/ROADMAP.md",
+    "docs/API-ENDPOINT-GUIDE.md",
+    "docs/CONTRACT-FINAL.md",
     ".gitea/pull_request_template.md",
     "Makefile",
     "scripts/check_repository_policy.py",
@@ -84,8 +88,11 @@ CHINESE_FIRST_PATHS = {
     "agents/COMMON.md",
     *ROLE_SPECS,
     "README.md",
+    "docs/README.md",
+    "docs/TASKS.md",
+    "docs/ARCHITECTURE.md",
     "docs/CODE-STANDARDS.md",
-    "docs/ROADMAP.md",
+    "docs/API-ENDPOINT-GUIDE.md",
     ".gitea/issue_template/task.md",
     ".gitea/issue_template/bug.md",
     ".gitea/pull_request_template.md",
@@ -136,6 +143,94 @@ CODE_STANDARDS_LOCAL_LINKS = {
         role_path: "../docs/CODE-STANDARDS.md"
         for role_path in ROLE_SPECS
     },
+}
+
+DOCUMENTATION_REQUIRED_PATHS = {
+    "docs/README.md",
+    "docs/TASKS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/CODE-STANDARDS.md",
+    "docs/API-ENDPOINT-GUIDE.md",
+    "docs/CONTRACT-FINAL.md",
+}
+DOCUMENTATION_REQUIRED_DIRECTORIES = {
+    "docs/licenses",
+}
+DOCUMENTATION_REQUIRED_SECTIONS = {
+    "docs/README.md": (
+        "## 文档唯一入口",
+        "## 模块与 Owner",
+        "## 变更规则",
+    ),
+    "docs/TASKS.md": (
+        "## API 与契约",
+        "## 数据与迁移",
+        "## Worker 与 scheduler",
+        "## 研究与量化",
+        "## 账户与核算",
+        "## 新闻与外部 Provider",
+        "## 工程治理",
+    ),
+    "docs/ARCHITECTURE.md": (
+        "## 1. 系统边界",
+        "## 2. 分层与依赖方向",
+        "## 3. HTTP 与契约",
+        "## 4. 数据与迁移",
+        "## 5. Worker、scheduler 与 TaskRun",
+        "## 6. 领域模块",
+        "## 7. 派生数据与 last-good",
+        "## 8. 外部资源与安全",
+        "## 9. 验证与发布交接",
+    ),
+}
+DOCUMENTATION_FORBIDDEN_PATHS = {
+    "docs/BACKEND_TODO.md",
+    "docs/BACKEND_BUGS.md",
+    "docs/BACKEND_MASTER.md",
+    "docs/BACKEND-MASTER.md",
+    "docs/ROADMAP.md",
+    "docs/FRONTEND_BACKEND_HANDOFF.md",
+    "docs/FE-HANDOFF-026-contract-snapshot.md",
+}
+DOCUMENTATION_FORBIDDEN_PREFIXES = (
+    "docs/plans/",
+    "docs/archive/",
+    "docs/audits/",
+)
+DOCUMENTATION_LEGACY_REFERENCES = (
+    "docs/plans",
+    "docs/archive",
+    "docs/audits",
+    "BACKEND_TODO.md",
+    "BACKEND_BUGS.md",
+    "BACKEND_MASTER.md",
+    "BACKEND-MASTER.md",
+    "ROADMAP.md",
+    "FRONTEND_BACKEND_HANDOFF.md",
+    "FE-HANDOFF-026-contract-snapshot.md",
+)
+DOCUMENTATION_LEGACY_WORKFLOW_MARKERS = (
+    "本地 master 是权威",
+    "origin 严重过期",
+    "一时一个 git 操作者",
+    "最后裸推 master",
+)
+TASK_HEADING_RE = re.compile(r"(?m)^### ([A-Z][A-Z0-9-]+)\s*$")
+TASK_STATUS_RE = re.compile(r"(?m)^- 状态：([A-Z][A-Z0-9_-]+)\s*$")
+MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]\n]*\]\(([^)\n]+)\)")
+FENCED_CODE_RE = re.compile(r"(?ms)^```.*?^```[ \t]*$")
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+CONTRACT_SECTION_RE = re.compile(r"(?m)^## ([^\n]+)$")
+CONTRACT_TARGET_MARKERS = ("待上线", "目标契约", "未上线")
+CONTRACT_TASK_REFERENCE_RE = re.compile(
+    r"(?m)^> 未完成任务：`([A-Z][A-Z0-9-]+)`；"
+)
+TASK_TERMINAL_STATUSES = {
+    "PASS",
+    "CLOSED",
+    "CANCELLED",
+    "DONE",
+    "COMPLETED",
 }
 
 TRANSIENT_DIRS = {
@@ -214,6 +309,7 @@ APPROVED_DIRECTORY_PREFIXES = (
     "third_party/",
 )
 FORBIDDEN_BOUNDARY_PREFIXES = (
+    "docs/plans/",
     "docs/archive/",
     "docs/audits/",
     "web/",
@@ -1198,6 +1294,232 @@ def validate_code_standards(root: Path) -> list[str]:
     return errors
 
 
+def validate_documentation_structure(root: Path) -> list[str]:
+    """Keep current documentation singular, modular and free of legacy ledgers."""
+
+    errors: list[str] = []
+    texts: dict[str, str] = {}
+    for path in sorted(DOCUMENTATION_REQUIRED_PATHS):
+        candidate = root / path
+        if not candidate.is_file() or candidate.is_symlink():
+            errors.append(_error("documentation.required", path))
+            continue
+        try:
+            texts[path] = candidate.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            errors.append(_error("documentation.read", f"{path}: {exc}"))
+
+    for path in sorted(DOCUMENTATION_REQUIRED_DIRECTORIES):
+        candidate = root / path
+        if (
+            not candidate.is_dir()
+            or candidate.is_symlink()
+            or not any(
+                item.is_file() and not item.is_symlink()
+                for item in candidate.iterdir()
+            )
+        ):
+            errors.append(_error("documentation.required_directory", path))
+
+    for path, sections in DOCUMENTATION_REQUIRED_SECTIONS.items():
+        text = texts.get(path)
+        if text is None:
+            continue
+        for section in sections:
+            if text.count(f"{section}\n") != 1:
+                errors.append(
+                    _error(
+                        "documentation.section",
+                        f"{path}: 缺少或重复 {section}",
+                    )
+                )
+
+    for path in sorted(DOCUMENTATION_FORBIDDEN_PATHS):
+        candidate = root / path
+        if candidate.exists() or candidate.is_symlink():
+            errors.append(_error("documentation.legacy_path", path))
+
+    docs_root = root / "docs"
+    if docs_root.is_dir() and not docs_root.is_symlink():
+        for candidate in docs_root.rglob("*"):
+            if candidate.is_dir() and not candidate.is_symlink():
+                continue
+            path = candidate.relative_to(root).as_posix()
+            lowered = path.casefold()
+            if any(
+                lowered.startswith(prefix.casefold())
+                for prefix in DOCUMENTATION_FORBIDDEN_PREFIXES
+            ):
+                errors.append(_error("documentation.legacy_path", path))
+            name = candidate.name.casefold()
+            if re.search(r"(?:^|[-_])(?:todo|bugs|master)(?:[-_.]|$)", name):
+                errors.append(_error("documentation.legacy_ledger", path))
+
+    scan_paths = {
+        "README.md",
+        "AGENTS.md",
+        "agents/COMMON.md",
+        *ROLE_SPECS,
+        *(DOCUMENTATION_REQUIRED_PATHS - {"docs/CONTRACT-FINAL.md"}),
+    }
+    for path in sorted(scan_paths):
+        text = texts.get(path)
+        if text is None:
+            candidate = root / path
+            if not candidate.is_file() or candidate.is_symlink():
+                continue
+            try:
+                text = candidate.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                errors.append(_error("documentation.read", f"{path}: {exc}"))
+                continue
+        for marker in DOCUMENTATION_LEGACY_REFERENCES:
+            if marker in text:
+                errors.append(
+                    _error("documentation.legacy_reference", f"{path}: {marker}")
+                )
+        for marker in DOCUMENTATION_LEGACY_WORKFLOW_MARKERS:
+            if marker in text:
+                errors.append(
+                    _error("documentation.legacy_workflow", f"{path}: {marker}")
+                )
+
+    root_resolved = root.resolve()
+    for path, text in sorted(texts.items()):
+        without_code = INLINE_CODE_RE.sub("", FENCED_CODE_RE.sub("", text))
+        for match in MARKDOWN_LINK_RE.finditer(without_code):
+            raw_destination = match.group(1).strip()
+            if raw_destination.startswith("<"):
+                close = raw_destination.find(">")
+                destination = (
+                    raw_destination[1:close] if close > 0 else raw_destination
+                )
+            else:
+                destination = raw_destination.split(maxsplit=1)[0]
+            if (
+                not destination
+                or destination.startswith("#")
+                or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", destination)
+            ):
+                continue
+            local_path = destination.split("#", 1)[0].split("?", 1)[0]
+            if not local_path:
+                continue
+            if local_path.startswith("/") or "\\" in local_path:
+                errors.append(
+                    _error(
+                        "documentation.local_link_path",
+                        f"{path}: {destination}",
+                    )
+                )
+                continue
+            candidate = root / PurePosixPath(path).parent / local_path
+            try:
+                resolved = candidate.resolve()
+                resolved.relative_to(root_resolved)
+            except (OSError, ValueError):
+                errors.append(
+                    _error(
+                        "documentation.local_link_path",
+                        f"{path}: {destination}",
+                    )
+                )
+                continue
+            if not candidate.exists() or candidate.is_symlink():
+                errors.append(
+                    _error(
+                        "documentation.local_link_missing",
+                        f"{path}: {destination}",
+                    )
+                )
+
+    tasks_text = texts.get("docs/TASKS.md")
+    task_paths: dict[str, int] = {}
+    if tasks_text is not None:
+        matches = list(TASK_HEADING_RE.finditer(tasks_text))
+        for index, match in enumerate(matches):
+            task_id = match.group(1)
+            task_paths[task_id] = task_paths.get(task_id, 0) + 1
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(
+                tasks_text
+            )
+            body = tasks_text[match.end() : end]
+            statuses = TASK_STATUS_RE.findall(body)
+            if len(statuses) != 1:
+                errors.append(
+                    _error(
+                        "documentation.task_status",
+                        f"{task_id}: 状态行数量 {len(statuses)}",
+                    )
+                )
+            elif statuses[0] in TASK_TERMINAL_STATUSES:
+                errors.append(
+                    _error(
+                        "documentation.terminal_task",
+                        f"{task_id}: {statuses[0]}",
+                    )
+                )
+        for task_id, count in sorted(task_paths.items()):
+            if count != 1:
+                errors.append(
+                    _error(
+                        "documentation.task_duplicate",
+                        f"{task_id}: {count}",
+                    )
+                )
+
+        for path, text in texts.items():
+            if path != "docs/TASKS.md" and TASK_STATUS_RE.search(text):
+                errors.append(_error("documentation.task_state_outside", path))
+
+    contract_text = texts.get("docs/CONTRACT-FINAL.md")
+    if contract_text is not None:
+        sections = list(CONTRACT_SECTION_RE.finditer(contract_text))
+        for index, section in enumerate(sections):
+            heading = section.group(1)
+            if not any(marker in heading for marker in CONTRACT_TARGET_MARKERS):
+                continue
+            end = sections[index + 1].start() if index + 1 < len(sections) else len(
+                contract_text
+            )
+            body = contract_text[section.end() : end]
+            references = CONTRACT_TASK_REFERENCE_RE.findall(body)
+            if len(references) != 1:
+                errors.append(
+                    _error(
+                        "documentation.contract_task_reference",
+                        f"{heading}: 引用数量 {len(references)}",
+                    )
+                )
+                continue
+            task_id = references[0]
+            if task_paths.get(task_id) != 1:
+                errors.append(
+                    _error(
+                        "documentation.contract_task_missing",
+                        f"{heading}: {task_id}",
+                    )
+                )
+
+    readme = texts.get("docs/README.md", "")
+    for link in (
+        "TASKS.md",
+        "ARCHITECTURE.md",
+        "CODE-STANDARDS.md",
+        "API-ENDPOINT-GUIDE.md",
+        "CONTRACT-FINAL.md",
+        "licenses/",
+    ):
+        if link not in readme:
+            errors.append(
+                _error(
+                    "documentation.entry_link",
+                    f"docs/README.md: 缺少 {link}",
+                )
+            )
+    return errors
+
+
 def validate_agents_router(root: Path) -> list[str]:
     path = root / "AGENTS.md"
     if not path.is_file() or path.is_symlink():
@@ -1353,6 +1675,7 @@ def collect_violations(
     errors.extend(validate_agents_router(root))
     errors.extend(validate_role_documents(root))
     errors.extend(validate_code_standards(root))
+    errors.extend(validate_documentation_structure(root))
     errors.extend(validate_member_facing_text(root))
     errors.extend(validate_templates(root))
     errors.extend(validate_makefile(root))
