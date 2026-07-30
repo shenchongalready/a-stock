@@ -49,7 +49,7 @@ git merge-base --is-ancestor "$base_sha" "$head_sha" 2>/dev/null || {
 
 diff_file="$(mktemp "${TMPDIR:-/tmp}/a-stock-backend-impact.XXXXXX")"
 trap 'rm -f -- "$diff_file"' EXIT
-if ! git diff --name-status -z --find-renames --diff-filter=AMDRT \
+if ! git diff --name-status -z --find-renames --find-copies-harder \
   "$base_sha" "$head_sha" -- >"$diff_file"; then
   echo "backend CI diff query failed" >&2
   exit 2
@@ -79,6 +79,23 @@ path_rank() {
   esac
 }
 
+deleted_path_rank() {
+  local path="$1"
+
+  case "$path" in
+    docs/FE-HANDOFF-026-contract-snapshot.md|\
+      docs/FRONTEND_BACKEND_HANDOFF.md)
+      # These two retired compatibility documents cross only the governance
+      # boundary when their exact tracked paths are deleted. Every other
+      # status continues through path_rank() and remains application impact.
+      printf '2\n'
+      ;;
+    *)
+      path_rank "$path"
+      ;;
+  esac
+}
+
 validate_path() {
   local path="$1"
 
@@ -95,13 +112,23 @@ changed_count=0
 exec 3<"$diff_file"
 while IFS= read -r -d '' status <&3; do
   case "$status" in
-    A|M|D)
+    A|M)
       if ! IFS= read -r -d '' path <&3; then
         echo "backend CI diff record is incomplete" >&2
         exit 2
       fi
       validate_path "$path"
       rank="$(path_rank "$path")"
+      (( rank > highest_rank )) && highest_rank="$rank"
+      changed_count=$((changed_count + 1))
+      ;;
+    D)
+      if ! IFS= read -r -d '' path <&3; then
+        echo "backend CI diff record is incomplete" >&2
+        exit 2
+      fi
+      validate_path "$path"
+      rank="$(deleted_path_rank "$path")"
       (( rank > highest_rank )) && highest_rank="$rank"
       changed_count=$((changed_count + 1))
       ;;
@@ -117,14 +144,14 @@ while IFS= read -r -d '' status <&3; do
       highest_rank=3
       changed_count=$((changed_count + 1))
       ;;
-    R*)
-      if [[ ! "$status" =~ ^R[0-9]{1,3}$ ]]; then
-        echo "backend CI diff contains an unsupported rename status" >&2
+    R*|C*)
+      if [[ ! "$status" =~ ^[RC][0-9]{1,3}$ ]]; then
+        echo "backend CI diff contains an unsupported rename/copy status" >&2
         exit 2
       fi
       if ! IFS= read -r -d '' old_path <&3 ||
         ! IFS= read -r -d '' new_path <&3; then
-        echo "backend CI rename record is incomplete" >&2
+        echo "backend CI rename/copy record is incomplete" >&2
         exit 2
       fi
       validate_path "$old_path"

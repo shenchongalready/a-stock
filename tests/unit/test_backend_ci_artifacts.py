@@ -38,6 +38,10 @@ SHA = "a" * 40
 DIGEST = "b" * 64
 RUN_KEY = "run-test-1"
 MANIFEST_DIR_PREFIX = "a-stock-backend-release-"
+RETIRED_HANDOFFS = (
+    "docs/FE-HANDOFF-026-contract-snapshot.md",
+    "docs/FRONTEND_BACKEND_HANDOFF.md",
+)
 
 
 def _run(
@@ -167,6 +171,165 @@ def test_selector_priority_and_manual_dispatch(tmp_path: Path) -> None:
         repo, tmp_path, "pull_request", base, application
     )
     assert selected.returncode == 0
+    assert values == {"impact": "application"}
+
+
+@pytest.mark.parametrize("path", RETIRED_HANDOFFS)
+def test_selector_classifies_only_exact_retired_handoff_deletion_as_governance(
+    tmp_path: Path,
+    path: str,
+) -> None:
+    repo, _initial = _selector_repo(tmp_path)
+    base = _commit(repo, path, "retired handoff\n")
+    (repo / path).unlink()
+    _git(repo, "add", "-u", "--", path)
+    _git(repo, "commit", "-q", "-m", f"delete {path}")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    selected, values = _selection(
+        repo, tmp_path, "pull_request", base, head
+    )
+    assert selected.returncode == 0, selected.stderr
+    assert values == {"impact": "governance"}
+
+
+def test_selector_classifies_both_retired_handoff_deletions_as_governance(
+    tmp_path: Path,
+) -> None:
+    repo, _initial = _selector_repo(tmp_path)
+    for path in RETIRED_HANDOFFS:
+        _commit(repo, path, f"{path}\n")
+    base = _git(repo, "rev-parse", "HEAD")
+    for path in RETIRED_HANDOFFS:
+        (repo / path).unlink()
+    _git(repo, "add", "-u", "--", *RETIRED_HANDOFFS)
+    _git(repo, "commit", "-q", "-m", "delete retired handoffs")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    selected, values = _selection(repo, tmp_path, "push", base, head)
+    assert selected.returncode == 0, selected.stderr
+    assert values == {"impact": "governance"}
+
+
+@pytest.mark.parametrize("path", RETIRED_HANDOFFS)
+@pytest.mark.parametrize("status", ["A", "M", "R", "C", "T"])
+def test_selector_keeps_non_delete_retired_handoff_statuses_application(
+    tmp_path: Path,
+    path: str,
+    status: str,
+) -> None:
+    repo, initial = _selector_repo(tmp_path)
+    base = initial
+    if status == "A":
+        head = _commit(repo, path, "handoff\n")
+    else:
+        base = _commit(repo, path, "handoff\n")
+        candidate = repo / path
+        if status == "M":
+            candidate.write_text("modified handoff\n", encoding="utf-8")
+            _git(repo, "add", "--", path)
+        elif status == "R":
+            destination = f"docs/renamed-{Path(path).name}"
+            _git(repo, "mv", path, destination)
+        elif status == "C":
+            destination = f"docs/copied-{Path(path).name}"
+            shutil.copyfile(candidate, repo / destination)
+            _git(repo, "add", "--", destination)
+        else:
+            candidate.unlink()
+            candidate.symlink_to("../README.md")
+            _git(repo, "add", "--", path)
+        _git(repo, "commit", "-q", "-m", f"{status} {path}")
+        head = _git(repo, "rev-parse", "HEAD")
+
+    name_status = _git(
+        repo,
+        "diff",
+        "--name-status",
+        "--find-renames",
+        "--find-copies-harder",
+        base,
+        head,
+    )
+    assert name_status.startswith(status)
+    selected, values = _selection(
+        repo, tmp_path, "pull_request", base, head
+    )
+    assert selected.returncode == 0, selected.stderr
+    assert values == {"impact": "application"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "archive/FRONTEND_BACKEND_HANDOFF.md",
+        "docs/ANOTHER-HANDOFF.md",
+    ],
+)
+def test_selector_keeps_other_handoff_deletions_application(
+    tmp_path: Path,
+    path: str,
+) -> None:
+    repo, _initial = _selector_repo(tmp_path)
+    base = _commit(repo, path, "not an exact retired path\n")
+    (repo / path).unlink()
+    _git(repo, "add", "-u", "--", path)
+    _git(repo, "commit", "-q", "-m", f"delete {path}")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    selected, values = _selection(repo, tmp_path, "push", base, head)
+    assert selected.returncode == 0, selected.stderr
+    assert values == {"impact": "application"}
+
+
+@pytest.mark.parametrize("operation", ["modify", "delete"])
+def test_selector_keeps_contract_final_changes_application(
+    tmp_path: Path,
+    operation: str,
+) -> None:
+    repo, _initial = _selector_repo(tmp_path)
+    path = "docs/CONTRACT-FINAL.md"
+    base = _commit(repo, path, "contract\n")
+    if operation == "modify":
+        (repo / path).write_text("modified contract\n", encoding="utf-8")
+        _git(repo, "add", "--", path)
+    else:
+        (repo / path).unlink()
+        _git(repo, "add", "-u", "--", path)
+    _git(repo, "commit", "-q", "-m", f"{operation} contract")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    selected, values = _selection(repo, tmp_path, "push", base, head)
+    assert selected.returncode == 0, selected.stderr
+    assert values == {"impact": "application"}
+
+
+def test_selector_application_dominates_retired_handoff_deletion(
+    tmp_path: Path,
+) -> None:
+    repo, _initial = _selector_repo(tmp_path)
+    retired = RETIRED_HANDOFFS[0]
+    base = _commit(repo, retired, "retired\n")
+    (repo / retired).unlink()
+    (repo / "src").mkdir()
+    (repo / "src/main.py").write_text("changed = True\n", encoding="utf-8")
+    _git(repo, "add", "-A", "--", retired, "src/main.py")
+    _git(repo, "commit", "-q", "-m", "mixed application change")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    selected, values = _selection(repo, tmp_path, "push", base, head)
+    assert selected.returncode == 0, selected.stderr
+    assert values == {"impact": "application"}
+
+
+def test_selector_change_itself_remains_application(tmp_path: Path) -> None:
+    repo, _initial = _selector_repo(tmp_path)
+    path = "ci/ci_select_backend_changes.sh"
+    base = _commit(repo, path, "#!/bin/sh\n")
+    head = _commit(repo, path, "#!/bin/sh\nexit 0\n")
+
+    selected, values = _selection(repo, tmp_path, "push", base, head)
+    assert selected.returncode == 0, selected.stderr
     assert values == {"impact": "application"}
 
 
@@ -315,6 +478,50 @@ def test_selector_preserves_git_diff_failure_status(tmp_path: Path) -> None:
     )
     assert completed.returncode != 0
     assert "diff query failed" in completed.stderr
+    assert values == {}
+
+
+def test_selector_rejects_docs_mixed_with_unknown_git_status(
+    tmp_path: Path,
+) -> None:
+    repo, base = _selector_repo(tmp_path)
+    head = _commit(repo, "docs/guide.md", "docs\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_git = bin_dir / "git"
+    fake_git.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = diff ]; then\n'
+        '  for arg in "$@"; do\n'
+        '    case "$arg" in\n'
+        "      --diff-filter*)\n"
+        '        echo "selector must not pre-filter Git statuses" >&2\n'
+        "        exit 74\n"
+        "        ;;\n"
+        "    esac\n"
+        "  done\n"
+        "  printf 'M\\000docs/guide.md\\000Z\\000docs/unknown.md\\000'\n"
+        "  exit 0\n"
+        "fi\n"
+        'exec "$REAL_GIT" "$@"\n',
+        encoding="utf-8",
+    )
+    fake_git.chmod(0o755)
+    env = os.environ.copy()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    env.update({"PATH": f"{bin_dir}:{env['PATH']}", "REAL_GIT": real_git})
+
+    completed, values = _selection(
+        repo,
+        tmp_path,
+        "pull_request",
+        base,
+        head,
+        env=env,
+    )
+    assert completed.returncode != 0
+    assert "unsupported status" in completed.stderr
     assert values == {}
 
 
