@@ -65,7 +65,7 @@ else
   python3 scripts/check_repository_policy.py \
     --root "$repo_root" \
     --allow-detached-head
-  python3 -m pytest -q tests/unit/test_repository_policy.py
+  python3 -m pytest -q --noconftest tests/unit/test_repository_policy.py
 fi
 
 git diff --check "$base_sha" "$head_sha" --

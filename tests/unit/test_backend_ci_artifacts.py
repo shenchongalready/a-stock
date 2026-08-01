@@ -966,6 +966,172 @@ def test_non_application_gates_make_zero_publish_or_network_calls(
     assert not log.exists()
 
 
+def _isolated_governance_repo(
+    tmp_path: Path,
+    *,
+    policy_test: str,
+) -> tuple[Path, str, dict[str, str], Path, Path]:
+    repo = tmp_path / "governance-repo"
+    repo.mkdir()
+    gate = repo / "ci/ci_backend_governance_gate.sh"
+    gate.parent.mkdir()
+    shutil.copy2(GOVERNANCE_GATE, gate)
+
+    policy = repo / "scripts/check_repository_policy.py"
+    policy.parent.mkdir()
+    policy.write_text(
+        "from pathlib import Path\n"
+        "import os\n"
+        "Path(os.environ['POLICY_SCRIPT_MARKER']).write_text(\n"
+        "    'executed\\n', encoding='utf-8'\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    test_path = repo / "tests/unit/test_repository_policy.py"
+    test_path.parent.mkdir(parents=True)
+    test_path.write_text(policy_test, encoding="utf-8")
+
+    hostile = "import pydantic\nraise RuntimeError('hostile conftest loaded')\n"
+    (repo / "conftest.py").write_text(hostile, encoding="utf-8")
+    (repo / "tests/conftest.py").write_text(hostile, encoding="utf-8")
+    (repo / "tests/unit/conftest.py").write_text(hostile, encoding="utf-8")
+
+    blocker = tmp_path / "pythonpath"
+    blocker.mkdir()
+    (blocker / "sitecustomize.py").write_text(
+        "import builtins\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "_original_import = builtins.__import__\n"
+        "def _blocked_import(name, *args, **kwargs):\n"
+        "    if name == 'pydantic' or name.startswith('pydantic.'):\n"
+        "        Path(os.environ['PYDANTIC_IMPORT_MARKER']).write_text(\n"
+        "            name, encoding='utf-8'\n"
+        "        )\n"
+        "        raise ModuleNotFoundError(\"No module named 'pydantic'\")\n"
+        "    return _original_import(name, *args, **kwargs)\n"
+        "builtins.__import__ = _blocked_import\n",
+        encoding="utf-8",
+    )
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python3 = bin_dir / "python3"
+    python3.write_text(
+        "#!/bin/sh\n"
+        'exec "$TEST_PYTHON" "$@"\n',
+        encoding="utf-8",
+    )
+    python3.chmod(0o755)
+
+    _git(repo, "init", "-q", "-b", "master")
+    _git(repo, "config", "user.name", "Governance Gate Test")
+    _git(repo, "config", "user.email", "governance@example.invalid")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "governance fixture")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    test_marker = tmp_path / "policy-test.marker"
+    policy_marker = tmp_path / "policy-script.marker"
+    import_marker = tmp_path / "pydantic-import.marker"
+    env = os.environ.copy()
+    env.update(
+        {
+            "PATH": f"{bin_dir}:{env['PATH']}",
+            "PYTHONPATH": str(blocker),
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+            "TEST_PYTHON": sys.executable,
+            "POLICY_TEST_MARKER": str(test_marker),
+            "POLICY_SCRIPT_MARKER": str(policy_marker),
+            "PYDANTIC_IMPORT_MARKER": str(import_marker),
+        }
+    )
+    return repo, head, env, test_marker, policy_marker
+
+
+def test_governance_gate_runs_policy_without_pydantic_or_conftests(
+    tmp_path: Path,
+) -> None:
+    repo, head, env, test_marker, policy_marker = _isolated_governance_repo(
+        tmp_path,
+        policy_test=(
+            "from pathlib import Path\n"
+            "import os\n"
+            "def test_repository_policy_was_collected():\n"
+            "    Path(os.environ['POLICY_TEST_MARKER']).write_text(\n"
+            "        'executed\\n', encoding='utf-8'\n"
+            "    )\n"
+        ),
+    )
+    missing = _run(
+        "python3",
+        "-c",
+        "import pydantic",
+        cwd=repo,
+        env=env,
+    )
+    assert missing.returncode != 0
+    import_marker = tmp_path / "pydantic-import.marker"
+    assert import_marker.exists()
+    import_marker.unlink()
+
+    completed = _run(
+        repo / "ci/ci_backend_governance_gate.sh",
+        "governance",
+        head,
+        head,
+        cwd=repo,
+        env=env,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "1 passed" in completed.stdout
+    assert "backend_governance_gate=PASS" in completed.stdout
+    assert test_marker.read_text(encoding="utf-8") == "executed\n"
+    assert policy_marker.read_text(encoding="utf-8") == "executed\n"
+    assert not import_marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("policy_test", "expected"),
+    [
+        ("def test_repository_policy_failure():\n    assert False\n", "1 failed"),
+        ('"""No tests are defined."""\n', "no tests ran"),
+    ],
+)
+def test_governance_gate_fails_for_policy_failure_or_zero_collection(
+    tmp_path: Path,
+    policy_test: str,
+    expected: str,
+) -> None:
+    repo, head, env, test_marker, policy_marker = _isolated_governance_repo(
+        tmp_path,
+        policy_test=policy_test,
+    )
+    completed = _run(
+        repo / "ci/ci_backend_governance_gate.sh",
+        "governance",
+        head,
+        head,
+        cwd=repo,
+        env=env,
+    )
+    assert completed.returncode != 0
+    assert expected in completed.stdout
+    assert not test_marker.exists()
+    assert policy_marker.read_text(encoding="utf-8") == "executed\n"
+
+
+def test_governance_conftest_isolation_does_not_weaken_application_gate() -> None:
+    governance = GOVERNANCE_GATE.read_text(encoding="utf-8")
+    application = (ROOT / "ci/ci_backend_gate.sh").read_text(encoding="utf-8")
+    assert (
+        "python3 -m pytest -q --noconftest "
+        "tests/unit/test_repository_policy.py" in governance
+    )
+    assert "python -m pytest -m unit -q -p no:cacheprovider" in application
+    assert "--noconftest" not in application
+
+
 def test_docs_gate_rejects_live_unsafe_paths_and_file_types(
     tmp_path: Path,
 ) -> None:
