@@ -3,6 +3,8 @@
 A 股智能投研终端的 React 18、Vite、TypeScript 前端独立仓。仓库根目录就是应用根目录，
 不再嵌套第二层前端目录。
 
+合并请求门禁由 `a-stock-deploy` 的 GitLab 组级 Pipeline Execution Policy 统一提供；本仓不维护 `.gitlab-ci.yml`。
+
 ## 仓库边界
 
 本仓负责页面与交互、API 契约消费、前端状态、组件、测试、视觉基线和前端工程治理。
