@@ -12,7 +12,6 @@ import subprocess
 import sys
 
 import pytest
-import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,17 +20,7 @@ GOVERNANCE_GATE = ROOT / "ci/ci_backend_governance_gate.sh"
 BUILD = ROOT / "ci/ci_build_backend_image.sh"
 PUBLISH = ROOT / "ci/ci_publish_backend_image.sh"
 MANIFEST = ROOT / "ci/backend_release_manifest.py"
-CI_WORKFLOW = ROOT / ".gitea/workflows/backend-ci.yml"
-CONTRACT_WORKFLOW = ROOT / ".gitea/workflows/backend-contract-handoff.yml"
-PUBLISH_WORKFLOW = ROOT / ".gitea/workflows/backend-publish.yml"
-WORKFLOW_NAMES = {
-    CI_WORKFLOW: "backend-ci",
-    PUBLISH_WORKFLOW: "backend-publish",
-}
-CHECKOUT = (
-    "https://git.a-stock.cc/a-stock/actions-checkout"
-    "@11bd71901bbe5b1630ceea73d27597364c9af683"
-)
+RETIRED_WORKFLOW_ROOT = ROOT / ".gitea/workflows"
 REGISTRY = "crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com"
 REPOSITORY = f"{REGISTRY}/a_stock/astockcc_backend"
 SHA = "a" * 40
@@ -668,259 +657,13 @@ def test_release_manifest_output_root_rejects_escape_symlink_and_permissions(
             )
 
 
-def _assert_workflow_name(source: str, expected: str) -> dict[str, object]:
-    payload = yaml.safe_load(source)
-    assert isinstance(payload, dict)
-    assert payload.get("name") == expected
-    return payload
-
-
-def _workflow_payload(path: Path) -> dict[str, object]:
-    return _assert_workflow_name(
-        path.read_text(encoding="utf-8"),
-        WORKFLOW_NAMES[path],
-    )
-
-
-def _workflow_jobs(path: Path) -> dict[str, object]:
-    payload = _workflow_payload(path)
-    jobs = payload.get("jobs")
-    assert isinstance(jobs, dict)
-    return jobs
-
-
-def _job_source(job: object) -> str:
-    return json.dumps(job, ensure_ascii=False, sort_keys=True)
-
-
-def test_workflow_context_names_are_exact_and_stable() -> None:
-    assert _workflow_payload(CI_WORKFLOW)["name"] == "backend-ci"
-    assert _workflow_payload(PUBLISH_WORKFLOW)["name"] == "backend-publish"
-
-
-@pytest.mark.parametrize(
-    ("path", "invalid_name"),
-    [
-        (CI_WORKFLOW, "A-stock backend untrusted CI"),
-        (PUBLISH_WORKFLOW, "A-stock backend VPC ACR publish"),
-        (CI_WORKFLOW, "Backend-ci"),
-        (PUBLISH_WORKFLOW, "BACKEND-PUBLISH"),
-        (CI_WORKFLOW, " backend-ci"),
-        (CI_WORKFLOW, "backend-ci "),
-        (PUBLISH_WORKFLOW, " backend-publish "),
-        (CI_WORKFLOW, ""),
-        (PUBLISH_WORKFLOW, ""),
-        (CI_WORKFLOW, "backend workflow"),
-        (PUBLISH_WORKFLOW, "publish backend image"),
-        (CI_WORKFLOW, "backend-publish"),
-        (PUBLISH_WORKFLOW, "backend-ci"),
-    ],
-)
-def test_workflow_context_name_policy_rejects_every_noncanonical_value(
-    path: Path,
-    invalid_name: str,
-) -> None:
-    expected = WORKFLOW_NAMES[path]
-    source = path.read_text(encoding="utf-8")
-    mutated = re.sub(
-        r"(?m)^name:[^\n]*$",
-        f"name: {json.dumps(invalid_name)}",
-        source,
-        count=1,
-    )
-    with pytest.raises(AssertionError):
-        _assert_workflow_name(mutated, expected)
-
-
-@pytest.mark.parametrize("path", [CI_WORKFLOW, PUBLISH_WORKFLOW])
-def test_workflow_context_name_policy_rejects_missing_root_name(
-    path: Path,
-) -> None:
-    source = path.read_text(encoding="utf-8")
-    mutated, replacements = re.subn(
-        r"(?m)^name:[^\n]*\n",
-        "",
-        source,
-        count=1,
-    )
-    assert replacements == 1
-    with pytest.raises(AssertionError):
-        _assert_workflow_name(mutated, WORKFLOW_NAMES[path])
-
-
-def test_workflows_share_selector_and_split_three_trust_boundaries() -> None:
-    ci = CI_WORKFLOW.read_text(encoding="utf-8")
-    publish = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
-    ci_jobs = _workflow_jobs(CI_WORKFLOW)
-    publish_jobs = _workflow_jobs(PUBLISH_WORKFLOW)
-    for text, jobs, application_name in (
-        (ci, ci_jobs, "backend"),
-        (publish, publish_jobs, "publish"),
+def test_gitea_workflow_definitions_are_retired() -> None:
+    for filename in (
+        "backend-ci.yml",
+        "backend-contract-handoff.yml",
+        "backend-publish.yml",
     ):
-        assert text.count(f"uses: {CHECKOUT}") == 4
-        assert text.count("persist-credentials: false") == 4
-        assert text.count("ci/ci_select_backend_changes.sh") == 1
-        assert "outputs:\n      impact:" in text
-        assert "runs-on: a-stock-ci" in text
-        assert "web/" not in text
-        assert not re.search(r"\b(?:ssh|scp|rsync|kubectl)\b", text)
-        assert "compose.production" not in text
-        assert "group: backend-image-${{ gitea.sha }}" in text
-        assert "cancel-in-progress: false" in text
-        assert "ASTOCK_CI_RUN_KEY: run-${{ gitea.run_id }}-${{ gitea.run_attempt }}" in text
-        assert set(jobs) == {
-            "changes",
-            "docs",
-            "governance",
-            application_name,
-            "backend-required",
-        }
-        assert (
-            jobs["docs"]["if"]
-            == "${{ needs.changes.outputs.impact == 'docs' }}"
-        )
-        assert (
-            jobs["governance"]["if"]
-            == "${{ needs.changes.outputs.impact == 'governance' }}"
-        )
-        assert (
-            jobs[application_name]["if"]
-            == "${{ needs.changes.outputs.impact == 'application' }}"
-        )
-        assert jobs["backend-required"]["if"] == "${{ always() }}"
-
-        docs_source = _job_source(jobs["docs"])
-        governance_source = _job_source(jobs["governance"])
-        application_source = _job_source(jobs[application_name])
-        for source in (docs_source, governance_source):
-            assert "ci_backend_governance_gate.sh" in source
-            for forbidden in (
-                "docker",
-                "ASTOCK_ACR",
-                "backend_release_manifest",
-                "backend_handoff_manifest",
-                "ci_create_handoff_pr",
-            ):
-                assert forbidden not in source
-        assert "docker buildx version" in application_source
-        assert "ci_backend_gate.sh" in application_source
-        assert "ci_backend_governance_gate.sh" not in application_source
-
-    assert "pull_request:" in ci
-    assert "push:" not in ci
-    assert "secrets." not in ci
-    assert "ci_publish_backend_image" not in ci
-    assert not re.search(r"\bdocker\s+(?:login|push)\b", ci)
-    assert "push:" in publish
-    assert "pull_request:" not in publish
-    assert set(re.findall(r"secrets\.([A-Z0-9_]+)", publish)) == {
-        "ASTOCK_ACR_PUSH_USERNAME",
-        "ASTOCK_ACR_PUSH_PASSWORD",
-        "ASTOCK_BACKEND_RELEASE_BOT_TOKEN",
-    }
-    assert "refs/heads/master" in publish
-    assert "needs.changes.outputs.impact == 'application'" in publish
-    assert "backend_release_manifest.py validate" in publish
-    assert "backend_handoff_manifest.py write" in publish
-    assert "backend_handoff_manifest.py validate" in publish
-    assert "ci_create_handoff_pr.py deploy" in publish
-    assert 'acr_username="$ASTOCK_ACR_PUSH_USERNAME"' in publish
-    assert 'acr_password="$ASTOCK_ACR_PUSH_PASSWORD"' in publish
-    assert "unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD" in publish
-    assert "unset acr_username acr_password" in publish
-    assert (
-        'manifest_root="$RUNNER_TEMP/a-stock-backend-release-$ASTOCK_CI_RUN_KEY"'
-        in publish
-    )
-    assert 'manifest="$manifest_root/backend-release.json"' in publish
-    assert 'mkdir -m 0700 -- "$manifest_root"' in publish
-    assert 'rm -rf -- "$manifest_root"' in publish
-    assert 'rm -rf -- "$RUNNER_TEMP"' not in publish
-    assert 'rm -f "$RUNNER_TEMP/backend-release.json"' not in publish
-    assert publish.index("unset ASTOCK_ACR_PUSH_USERNAME") < publish.index(
-        "ci/ci_publish_backend_image.sh"
-    )
-    assert publish.index("unset acr_username acr_password") < publish.index(
-        "backend_release_manifest.py validate"
-    )
-
-
-@pytest.mark.parametrize(
-    ("impact", "docs", "governance", "application"),
-    [
-        ("docs", "success", "skipped", "skipped"),
-        ("governance", "skipped", "success", "skipped"),
-        ("application", "skipped", "skipped", "success"),
-    ],
-)
-def test_backend_required_accepts_only_the_selected_success(
-    impact: str,
-    docs: str,
-    governance: str,
-    application: str,
-) -> None:
-    ci_jobs = _workflow_jobs(CI_WORKFLOW)
-    publish_jobs = _workflow_jobs(PUBLISH_WORKFLOW)
-    ci_script = ci_jobs["backend-required"]["steps"][0]["run"]
-    publish_script = publish_jobs["backend-required"]["steps"][0]["run"]
-    assert ci_script == publish_script
-    env = os.environ.copy()
-    env.update(
-        {
-            "IMPACT": impact,
-            "CHANGES_RESULT": "success",
-            "DOCS_RESULT": docs,
-            "GOVERNANCE_RESULT": governance,
-            "APPLICATION_RESULT": application,
-        }
-    )
-    completed = _run("bash", "-euo", "pipefail", "-c", ci_script, env=env)
-    assert completed.returncode == 0, completed.stderr
-    assert completed.stdout == f"backend_required=PASS impact={impact}\n"
-
-
-@pytest.mark.parametrize(
-    ("impact", "changes", "docs", "governance", "application"),
-    [
-        ("docs", "failure", "success", "skipped", "skipped"),
-        ("docs", "cancelled", "success", "skipped", "skipped"),
-        ("docs", "pending", "success", "skipped", "skipped"),
-        ("docs", "", "success", "skipped", "skipped"),
-        ("docs", "success", "failure", "skipped", "skipped"),
-        ("docs", "success", "cancelled", "skipped", "skipped"),
-        ("docs", "success", "pending", "skipped", "skipped"),
-        ("docs", "success", "", "skipped", "skipped"),
-        ("governance", "success", "skipped", "skipped", "skipped"),
-        ("application", "success", "skipped", "skipped", "failure"),
-        ("application", "success", "skipped", "skipped", "cancelled"),
-        ("application", "success", "skipped", "skipped", "pending"),
-        ("application", "success", "skipped", "skipped", ""),
-        ("unknown", "success", "skipped", "skipped", "success"),
-        ("", "success", "skipped", "skipped", "success"),
-    ],
-)
-def test_backend_required_fails_closed_for_every_non_success_or_missing_state(
-    impact: str,
-    changes: str,
-    docs: str,
-    governance: str,
-    application: str,
-) -> None:
-    jobs = _workflow_jobs(CI_WORKFLOW)
-    script = jobs["backend-required"]["steps"][0]["run"]
-    env = os.environ.copy()
-    env.update(
-        {
-            "IMPACT": impact,
-            "CHANGES_RESULT": changes,
-            "DOCS_RESULT": docs,
-            "GOVERNANCE_RESULT": governance,
-            "APPLICATION_RESULT": application,
-        }
-    )
-    completed = _run("bash", "-euo", "pipefail", "-c", script, env=env)
-    assert completed.returncode != 0
-
+        assert not (RETIRED_WORKFLOW_ROOT / filename).exists()
 
 @pytest.mark.parametrize("mode", ["docs", "governance"])
 def test_non_application_gates_make_zero_publish_or_network_calls(
@@ -1778,8 +1521,3 @@ def test_two_runs_use_disjoint_images_aliases_and_teardown_names(
         ]
         assert len(aliases) == 2
         assert len(removals) == 2
-
-    for workflow in (CI_WORKFLOW, CONTRACT_WORKFLOW, PUBLISH_WORKFLOW):
-        source = workflow.read_text(encoding="utf-8")
-        assert source.count("$ASTOCK_CI_RUN_KEY") >= 4
-        assert f"astock-ci-backend:${{{{ gitea.sha }}}}-$ASTOCK_CI_RUN_KEY" in source

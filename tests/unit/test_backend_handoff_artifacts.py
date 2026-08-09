@@ -13,7 +13,6 @@ import sys
 from typing import Any
 
 import pytest
-import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,8 +36,6 @@ IMAGE = (
 )
 TARGET_MASTER = "c" * 40
 TOKEN_MARKER = "R2_HANDOFF_TOKEN_MARKER_1234567890"
-CONTRACT_WORKFLOW = ROOT / ".gitea/workflows/backend-contract-handoff.yml"
-PUBLISH_WORKFLOW = ROOT / ".gitea/workflows/backend-publish.yml"
 
 
 def _canonical(document: object) -> bytes:
@@ -1438,41 +1435,6 @@ def test_missing_or_invalid_token_fails_before_api(
     with pytest.raises(bot.HandoffError, match="missing or invalid"):
         bot.main(["ci_create_handoff_pr.py", "deploy", "/tmp/root", "/tmp/file"])
     assert calls == 0
-
-
-def test_workflows_separate_untrusted_contract_gate_from_master_bot() -> None:
-    contract = CONTRACT_WORKFLOW.read_text(encoding="utf-8")
-    publish = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
-    yaml.safe_load(contract)
-    yaml.safe_load(publish)
-
-    assert "pull_request:" in contract
-    assert "push:" in contract
-    assert "branches:\n      - master" in contract
-    assert "docs/CONTRACT-FINAL.md" in contract
-    assert "contracts/api-route-manifest.json" in contract
-    assert "release/schema-verification/**" in contract
-    assert "secrets." not in contract
-    assert "python3 ci/ci_create_handoff_pr.py" not in contract
-    assert "ci_publish_backend_image.sh" not in contract
-    assert not any(
-        marker in contract
-        for marker in ("docker login", "docker push", "ssh ", "kubectl", "migration")
-    )
-    assert "persist-credentials: false" in contract
-    assert "run-${{ gitea.run_id }}-${{ gitea.run_attempt }}" in contract
-
-    assert "pull_request:" not in publish
-    assert "push:" in publish
-    assert publish.count("secrets.ASTOCK_BACKEND_RELEASE_BOT_TOKEN") == 1
-    assert "test \"${{ gitea.ref }}\" = \"refs/heads/master\"" in publish
-    assert publish.index("backend_handoff_manifest.py validate") < publish.index(
-        "ci_create_handoff_pr.py deploy"
-    )
-    assert publish.index("ci_create_handoff_pr.py deploy") < publish.index(
-        "rm -rf -- \"$manifest_root\""
-    )
-    assert "rm -rf -- \"$RUNNER_TEMP\"" not in publish
 
 
 def test_bot_contract_has_no_caller_controlled_repository_base_or_branch() -> None:

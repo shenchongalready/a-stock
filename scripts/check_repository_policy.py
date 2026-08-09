@@ -77,11 +77,7 @@ STATIC_GOVERNANCE_PATHS = {
     "scripts/check_repository_policy.py",
     "tests/unit/test_repository_policy.py",
 }
-APPROVED_WORKFLOW_PATHS = {
-    ".gitea/workflows/backend-ci.yml",
-    ".gitea/workflows/backend-contract-handoff.yml",
-    ".gitea/workflows/backend-publish.yml",
-}
+APPROVED_WORKFLOW_PATHS: set[str] = set()
 
 CHINESE_FIRST_PATHS = {
     "AGENTS.md",
@@ -369,12 +365,9 @@ PRODUCTION_CONTROL_EXCEPTIONS = {
         "docker_registry_publish",
         "acr_control",
     },
-    ".gitea/workflows/backend-publish.yml": {"docker_registry_publish"},
 }
 CROSS_REPOSITORY_WRITE_ALLOWED_PATHS = {
     "ci/ci_create_" + "handoff_pr.py",
-    ".gitea/workflows/backend-contract-handoff.yml",
-    ".gitea/workflows/backend-publish.yml",
 }
 CROSS_REPOSITORY_WRITE_MARKERS = (
     "a-stock/" + "a-stock-deploy",
