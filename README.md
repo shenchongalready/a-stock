@@ -2,6 +2,8 @@
 
 本仓保存 A-stock 后端服务及其契约、迁移、测试和治理规则。当前仓由已审核的冻结快照导入；`SOURCE-MANIFEST.json` 是导入内容、权限和对象身份的不可变清单。
 
+合并请求门禁由 `a-stock-deploy` 的 GitLab 组级 Pipeline Execution Policy 统一提供；本仓不维护 `.gitlab-ci.yml`。
+
 ## 仓库边界
 
 - **包含**：`src/` 后端代码、`alembic/` 迁移、`contracts/` 后端契约、`tests/` 后端测试及必要治理文件。
