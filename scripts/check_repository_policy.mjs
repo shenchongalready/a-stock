@@ -21,8 +21,6 @@ const EXPECTED_DESIGN_REFERENCES = Object.freeze(
 );
 const SAFE_NON_SECRET_PATHS = Object.freeze(["src/styles/tokens.css"]);
 const APPROVED_FRONTEND_CI_PATHS = Object.freeze([
-  ".gitea/workflows/frontend-ci.yml",
-  ".gitea/workflows/frontend-publish.yml",
   "ci/ci_build_frontend_image.sh",
   "ci/ci_cleanup_frontend_image.sh",
   "ci/ci_create_handoff_pr.py",

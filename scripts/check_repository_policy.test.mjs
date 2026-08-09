@@ -858,11 +858,9 @@ test("安全脚本内容继续允许演进", () => {
   assert.equal(validateRepositorySnapshot(snapshot).current_files, EXPECTED_RESULT.current_files + 1);
 });
 
-test("只精确批准 FE-SPLIT-003 workflow 与 helper 路径", () => {
+test("只精确批准中央 GitLab CI 消费的 helper 路径", () => {
   const snapshot = clone();
   const paths = [
-    ".gitea/workflows/frontend-ci.yml",
-    ".gitea/workflows/frontend-publish.yml",
     "ci/ci_build_frontend_image.sh",
     "ci/ci_cleanup_frontend_image.sh",
     "ci/ci_create_handoff_pr.py",

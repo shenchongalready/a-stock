@@ -31,7 +31,6 @@ const TARGET_PATHS = [
   "releases/frontend/current.json",
   "releases/frontend/handoff.json",
 ];
-const CHECKOUT_SHA = "11d5960a326750d5838078e36cf38b85af677262";
 const created = new Set();
 
 function temporary(name) {
@@ -80,113 +79,10 @@ function makeRelease(directory, revision = SHA) {
   return { release, handoff };
 }
 
-test("两个 workflow 是可解析 JSON/YAML 且 checkout 固定本地完整 SHA", () => {
+test("Gitea workflow 定义已经退役", () => {
   for (const file of ["frontend-ci.yml", "frontend-publish.yml"]) {
-    const workflow = JSON.parse(readFileSync(path.join(ROOT, ".gitea/workflows", file), "utf8"));
-    assert.equal(typeof workflow.jobs, "object");
-    const serialized = JSON.stringify(workflow);
-    assert.match(serialized, new RegExp(`actions-checkout@${CHECKOUT_SHA}`));
-    assert.doesNotMatch(serialized, /persist-credentials":"true/u);
+    assert.equal(existsSync(path.join(ROOT, ".gitea/workflows", file)), false);
   }
-});
-
-test("PR workflow 三类门共用 selector 且只有 application 可构建镜像", () => {
-  const workflow = JSON.parse(readFileSync(path.join(ROOT, ".gitea/workflows/frontend-ci.yml"), "utf8"));
-  const serialized = JSON.stringify(workflow);
-  assert.deepEqual(Object.keys(workflow.on), ["pull_request", "workflow_dispatch"]);
-  assert.doesNotMatch(serialized, /secrets\.|docker login|docker push|handoff_pr/u);
-  assert.match(workflow.jobs.changes.steps[1].run, /ci_select_frontend_changes\.sh/u);
-  assert.match(workflow.jobs.changes.steps[1].run, /--workflow-dispatch/u);
-  assert.deepEqual(
-    Object.keys(workflow.jobs.changes.outputs).sort(),
-    ["base_sha", "impact", "source_sha"],
-  );
-  for (const impact of ["docs", "governance"]) {
-    const job = workflow.jobs[impact];
-    assert.match(job.if, new RegExp(`impact == '${impact}'`, "u"));
-    assert.match(JSON.stringify(job), /ci_frontend_governance_gate\.sh/u);
-    assert.doesNotMatch(JSON.stringify(job), /npm ci|ci_frontend_gate|ci_build_frontend_image|docker/u);
-  }
-  assert.equal(
-    workflow.jobs.frontend.steps[0].with.ref,
-    "${{ needs.changes.outputs.source_sha }}",
-  );
-  assert.match(workflow.jobs.frontend.if, /impact == 'application'/u);
-  const cleanup = workflow.jobs.frontend.steps.find((step) => step.name === "清理本轮镜像");
-  assert.equal(
-    cleanup.run,
-    "ci/ci_cleanup_frontend_image.sh '${{ needs.changes.outputs.source_sha }}'",
-  );
-  assert.doesNotMatch(cleanup.run, /docker image rm|\|\| true|\/dev\/null/u);
-  assert.equal(workflow.jobs["frontend-required"].if, "${{ always() }}");
-  assert.deepEqual(
-    workflow.jobs["frontend-required"].needs,
-    ["changes", "docs", "governance", "frontend"],
-  );
-});
-
-test("publish workflow 与 PR 共用 selector，轻量级别零发布入口", () => {
-  const workflow = JSON.parse(readFileSync(path.join(ROOT, ".gitea/workflows/frontend-publish.yml"), "utf8"));
-  assert.deepEqual(workflow.on.push.branches, ["master"]);
-  assert.equal(workflow.concurrency.group, "frontend-publish-${{ github.sha }}");
-  assert.equal(workflow.concurrency["cancel-in-progress"], false);
-  assert.match(workflow.jobs.publish.if, /refs\/heads\/master/u);
-  assert.equal(workflow.jobs.changes.steps[0].with["fetch-depth"], 0);
-  assert.equal(workflow.jobs.changes.steps[0].with.ref, "${{ github.sha }}");
-  assert.equal(workflow.jobs.publish.steps[0].with.ref, "${{ github.sha }}");
-  assert.match(workflow.jobs.changes.steps[1].run, /github\.event\.before/u);
-  assert.match(workflow.jobs.changes.steps[1].run, /ci_select_frontend_changes\.sh/u);
-  assert.match(workflow.jobs.changes.steps[1].run, /--workflow-dispatch/u);
-  for (const impact of ["docs", "governance"]) {
-    const job = workflow.jobs[impact];
-    assert.match(job.if, new RegExp(`impact == '${impact}'`, "u"));
-    assert.match(JSON.stringify(job), /ci_frontend_governance_gate\.sh/u);
-    assert.doesNotMatch(JSON.stringify(job), /npm ci|ci_frontend_gate|ci_build_frontend_image|secrets\.|handoff/u);
-  }
-  assert.match(workflow.jobs.publish.if, /impact == 'application'/u);
-  const steps = workflow.jobs.publish.steps;
-  const secretSteps = steps.filter((step) => JSON.stringify(step).includes("secrets."));
-  assert.deepEqual(secretSteps.map((step) => step.name), [
-    "发布 VPC ACR 前端镜像",
-    "创建 Deploy digest PR",
-  ]);
-  const cleanup = steps.find((step) => step.name === "精确清理本轮资源");
-  assert.match(cleanup.run, /ci_publish_frontend_image\.sh --cleanup/u);
-  assert.doesNotMatch(cleanup.run, /docker image rm/u);
-});
-
-function requiredResult({ impact, changes = "success", docs = "skipped",
-  governance = "skipped", application = "skipped" }) {
-  const workflow = JSON.parse(readFileSync(path.join(ROOT, ".gitea/workflows/frontend-ci.yml"), "utf8"));
-  let script = workflow.jobs["frontend-required"].steps[0].run;
-  for (const [expression, value] of [
-    ["${{ needs.changes.outputs.impact }}", impact],
-    ["${{ needs.changes.result }}", changes],
-    ["${{ needs.docs.result }}", docs],
-    ["${{ needs.governance.result }}", governance],
-    ["${{ needs.frontend.result }}", application],
-  ]) {
-    script = script.split(expression).join(value);
-  }
-  return run("bash", ["-c", script]);
-}
-
-test("frontend-required 仅接受 selector 与对应门完整成功", () => {
-  for (const state of [
-    { impact: "docs", docs: "success" },
-    { impact: "governance", governance: "success" },
-    { impact: "application", application: "success" },
-  ]) {
-    expectPass(requiredResult(state));
-  }
-  for (const status of ["skipped", "failure", "cancelled", "pending", ""]) {
-    assert.notEqual(requiredResult({ impact: "docs", docs: status }).status, 0);
-    assert.notEqual(requiredResult({ impact: "governance", governance: status }).status, 0);
-    assert.notEqual(requiredResult({ impact: "application", application: status }).status, 0);
-  }
-  assert.notEqual(requiredResult({ impact: "docs", changes: "failure", docs: "success" }).status, 0);
-  assert.notEqual(requiredResult({ impact: "unknown" }).status, 0);
-  assert.notEqual(requiredResult({ impact: "docs", docs: "success", governance: "success" }).status, 0);
 });
 
 function initFixtureRepo(initialFiles = new Map()) {
