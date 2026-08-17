@@ -914,7 +914,6 @@ def test_backend_gate_and_schema_verification_remain_allowed() -> None:
 def test_only_exact_backend_publish_controls_are_allowed() -> None:
     expected = {
         "ci/ci_publish_backend_image.sh",
-        ".gitea/workflows/backend-publish.yml",
     }
     assert set(policy.PRODUCTION_CONTROL_EXCEPTIONS) == expected
     for relative in expected:
@@ -952,8 +951,6 @@ def test_backend_publish_allowance_does_not_expand_to_copy(
 def test_only_exact_cross_repository_handoff_controls_are_allowed() -> None:
     expected = {
         "ci/ci_create_handoff_pr.py",
-        ".gitea/workflows/backend-contract-handoff.yml",
-        ".gitea/workflows/backend-publish.yml",
     }
     assert set(policy.CROSS_REPOSITORY_WRITE_ALLOWED_PATHS) == expected
     for relative in expected:
@@ -969,29 +966,33 @@ def test_only_exact_cross_repository_handoff_controls_are_allowed() -> None:
 
 
 @pytest.mark.parametrize(
-    "source,relative",
+    "source,relative,expected_error",
     [
         (
             ROOT / "ci/ci_create_handoff_pr.py",
             "ci/ci_create_handoff_pr_copy.py",
+            "repository.cross_repository_write: ci/ci_create_handoff_pr_copy.py",
         ),
         (
-            ROOT / ".gitea/workflows/backend-publish.yml",
-            ".gitea/workflows/backend-publish-copy.yml",
+            ROOT / "ci/ci_publish_backend_image.sh",
+            "ci/ci_publish_backend_image_copy.sh",
+            "repository.production_control_content: "
+            "ci/ci_publish_backend_image_copy.sh: docker_registry_publish",
         ),
     ],
 )
-def test_cross_repository_handoff_allowance_does_not_expand_to_copy(
+def test_control_allowance_does_not_expand_to_copy(
     tmp_path: Path,
     source: Path,
     relative: str,
+    expected_error: str,
 ) -> None:
     candidate = tmp_path / relative
     candidate.parent.mkdir(parents=True)
     candidate.write_bytes(source.read_bytes())
 
     errors = policy.validate_repository_file_set(tmp_path, set())
-    assert f"repository.cross_repository_write: {relative}" in errors
+    assert expected_error in errors
 
 
 def test_secret_like_name_is_rejected_even_beneath_template_allowlist(
