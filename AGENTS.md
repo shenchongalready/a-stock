@@ -10,6 +10,7 @@
    - [Frontend Developer A](agents/developer-a.md)
    - [Frontend Developer B](agents/developer-b.md)
    - [Frontend Verifier](agents/verifier.md)
+   - [Frontend Migration Writer](agents/COMMON.md#迁移期-migration-writer-例外wo-p1-02-登记)（role_id：`frontend-migration-writer`；固定工作位置：`/root/.astock/wo-p1-02/a-stock-frontend`）
 3. [前端代码规范](docs/CODE-STANDARDS.md)
 4. 当前 Issue 指定的固定技术文档与任务白名单
 
