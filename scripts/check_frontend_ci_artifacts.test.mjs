@@ -44,9 +44,12 @@ test.after(() => {
 });
 
 function run(command, args, options = {}) {
+  const inheritedEnv = { ...process.env };
+  delete inheritedEnv.ASTOCK_ACR_PUSH_USERNAME;
+  delete inheritedEnv.ASTOCK_ACR_PUSH_PASSWORD;
   return spawnSync(command, args, {
     cwd: options.cwd ?? ROOT,
-    env: { ...process.env, ...options.env },
+    env: { ...inheritedEnv, ...options.env },
     encoding: "utf8",
     input: options.input,
   });
