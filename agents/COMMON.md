@@ -25,6 +25,18 @@
 
 Git 写槽只覆盖 Git 操作，不扩大文件、真库或运行态权限。
 
+## 迁移期 migration-writer 例外（WO-P1-02 登记）
+
+- **身份**：本例外仅适用于 GitLab 用户 `astock-deploy-backend-ops`。其 Backend Project Developer membership 由 P1 Owner 窗口授予，授权来源为 a-stock-deploy Work Item #8（WO-P1-02）。
+- **工作位置**：仅使用独立固定 worktree `/root/.astock/wo-p1-02/a-stock-backend`；不得占用或复用 Developer A/B 的工作位置，也不得借用 Developer A/B 或其他角色的凭据。
+- **允许动作**：本例外仅允许以下三项：
+  1. 创建迁移任务 Issue；Issue 必须引用 a-stock-deploy Work Item #8。
+  2. 从当时的 `master` 创建 `backend/<Issue号>-<简述>` 分支。
+  3. 在所绑 Issue 明确的文件写面内提交变更并发起 canary 或 governance MR。
+- **禁止事项**：不得 approve、merge 或直接写入 `master`；不得修改 CI/CD 配置、Runner、membership 或保护分支设置；不得借用、代持、共享或出借任何身份凭据。
+- **有效期与撤销**：本例外仅在 P0–P4 迁移期有效。撤销点为 WO-P5-03：专职 writer 接管时，由 Owner 撤销 `astock-deploy-backend-ops` 的 Backend membership，并从 `AGENTS.md` 删除本角色登记、从本文件删除本节。
+- **冲突裁决**：本节仅对上述三项允许动作生效；其他行为继续服从既有规则。身份、任务、Issue、文件写面或权限无法唯一确定时，必须 fail-closed 停止。
+
 ## 证据分类
 
 - **静态证据**：diff、来源清单、策略检查、格式与依赖锁。

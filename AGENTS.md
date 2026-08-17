@@ -14,5 +14,6 @@
 | `backend-developer-a` | `/Users/shen/project/a-stock-backend-developer-a` | [后端开发者 A](agents/developer-a.md) |
 | `backend-developer-b` | `/Users/shen/project/a-stock-backend-developer-b` | [后端开发者 B](agents/developer-b.md) |
 | `backend-realdb-verifier` | `/Users/shen/project/a-stock-backend` | [真库验证者](agents/realdb-verifier.md) |
+| `backend-migration-writer` | `/root/.astock/wo-p1-02/a-stock-backend` | [迁移期 migration-writer 例外（WO-P1-02 登记）](agents/COMMON.md#迁移期-migration-writer-例外wo-p1-02-登记) |
 
 工作位置与角色不一致、角色无法唯一确定或任务没有权威 Issue 时，立即停止，不进行文件、Git、真库或运行态写操作。
