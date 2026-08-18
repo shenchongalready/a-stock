@@ -29,8 +29,7 @@ raise_impact() {
   local candidate
   case "$file" in
     docs/CODE-STANDARDS.md|AGENTS.md|README.md|agents/*|\
-      .gitea/issue_template/*|.gitea/pull_request_template.md|\
-      scripts/check_repository_policy.mjs|scripts/check_repository_policy.test.mjs)
+      .gitea/issue_template/*|.gitea/pull_request_template.md)
       candidate="governance"
       ;;
     docs/*|LICENSE|NOTICE)
@@ -50,6 +49,16 @@ raise_impact() {
 record_path() {
   changed_count=$((changed_count + 1))
   raise_impact "$1"
+}
+
+validate_path() {
+  local file="$1"
+
+  if [[ -z "$file" || "$file" == /* || "$file" == "." || "$file" == ".." ||
+        "$file" == ../* || "$file" == */../* || "$file" == */.. ||
+        "$file" =~ [[:cntrl:]] ]]; then
+    die "diff contains an unsafe path"
+  fi
 }
 
 if [[ "${1:-}" == "--workflow-dispatch" ]]; then
@@ -75,19 +84,31 @@ diff_file="$(mktemp "${TMPDIR:-/tmp}/astock-frontend-impact.XXXXXX")" \
   || die "temporary file creation failed"
 trap 'rm -f "$diff_file"' EXIT
 chmod 600 "$diff_file"
-if ! git diff --name-status -z --find-renames "$base_sha" "$head_sha" >"$diff_file"; then
+if ! git diff --name-status -z --find-renames --find-copies-harder \
+  "$base_sha" "$head_sha" >"$diff_file"; then
   die "Git diff query failed"
 fi
 
 while IFS= read -r -d '' status <&3; do
   case "$status" in
-    A|M|D|T|U|X|B)
+    A|M|D|U|X|B)
       IFS= read -r -d '' file <&3 || die "diff entry truncated"
+      validate_path "$file"
       record_path "$file"
       ;;
+    T)
+      IFS= read -r -d '' file <&3 || die "type-change entry truncated"
+      validate_path "$file"
+      changed_count=$((changed_count + 1))
+      impact="application"
+      ;;
     R[0-9]*|C[0-9]*)
+      [[ "$status" =~ ^[RC][0-9]{1,3}$ ]] \
+        || die "unsupported rename/copy status"
       IFS= read -r -d '' old_file <&3 || die "rename source missing"
       IFS= read -r -d '' new_file <&3 || die "rename target missing"
+      validate_path "$old_file"
+      validate_path "$new_file"
       record_path "$old_file"
       record_path "$new_file"
       ;;

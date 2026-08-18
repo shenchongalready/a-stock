@@ -153,8 +153,6 @@ for (const [impact, files] of [
     ".gitea/issue_template/feature.md",
     ".gitea/pull_request_template.md",
     "docs/CODE-STANDARDS.md",
-    "scripts/check_repository_policy.mjs",
-    "scripts/check_repository_policy.test.mjs",
   ]],
   ["application", [
     "src/main.tsx",
@@ -164,6 +162,8 @@ for (const [impact, files] of [
     "Dockerfile",
     "Makefile",
     "ci/ci_select_frontend_changes.sh",
+    "scripts/check_repository_policy.mjs",
+    "scripts/check_repository_policy.test.mjs",
     ".gitea/workflows/frontend-ci.yml",
     "e2e/check.spec.ts",
     "public/icon.svg",
@@ -181,10 +181,17 @@ test("三类混合范围按 application > governance > docs 提升", () => {
   assert.match(selectionForFiles(["docs/note.md", "unknown/new.txt"]), /impact=application/u);
 });
 
-test("A/M/D 与空格 Unicode 控制字符路径保持 NUL-safe", () => {
+test("A/M/D 与空格 Unicode 路径保持 NUL-safe，控制字符 fail closed", () => {
   assert.match(selectionFor("docs/新增 文件.md", "add"), /impact=docs/u);
-  assert.match(selectionFor(".gitea/issue_template/规范\t模板\n一.md", "modify"), /impact=governance/u);
   assert.match(selectionFor("src/删除 文件.ts", "delete"), /impact=application/u);
+  const initial = new Map([[".gitea/issue_template/规范\t模板\n一.md", "before\n"]]);
+  const { directory, base } = initFixtureRepo(initial);
+  const target = path.join(directory, ".gitea/issue_template/规范\t模板\n一.md");
+  writeFileSync(target, "changed\n");
+  expectPass(run("git", ["add", "-A"], { cwd: directory }));
+  expectPass(run("git", ["commit", "-qm", "control path"], { cwd: directory }));
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
+  expectFail(selectRange(directory, base, head), /unsafe path/u);
 });
 
 test("rename 同时分类新旧路径且取较高影响级别", () => {
@@ -199,6 +206,42 @@ test("rename 同时分类新旧路径且取较高影响级别", () => {
   expectPass(result);
   assert.match(result.stdout, /impact=governance/u);
   assert.match(result.stdout, /changed_count=2/u);
+});
+
+test("copy 真检测同时分类高档源与低档目标", () => {
+  const source = "src/source.ts";
+  const target = "docs/copied.md";
+  const body = "export const copiedControl = 'application-source';\n".repeat(16);
+  const { directory, base } = initFixtureRepo(new Map([[source, body]]));
+  mkdirSync(path.join(directory, "docs"), { recursive: true });
+  writeFileSync(path.join(directory, target), body);
+  expectPass(run("git", ["add", "--", target], { cwd: directory }));
+  expectPass(run("git", ["commit", "-qm", "copy"], { cwd: directory }));
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
+  const status = run(
+    "git",
+    ["diff", "--name-status", "--find-copies-harder", base, head],
+    { cwd: directory },
+  );
+  expectPass(status);
+  assert.match(status.stdout, /^C100\s+src\/source[.]ts\s+docs\/copied[.]md$/mu);
+  const result = selectRange(directory, base, head);
+  expectPass(result);
+  assert.match(result.stdout, /impact=application/u);
+  assert.match(result.stdout, /changed_count=2/u);
+});
+
+test("docs 路径 type-change 独立提升为 application", () => {
+  const file = "docs/note.md";
+  const { directory, base } = initFixtureRepo(new Map([[file, "before\n"]]));
+  rmSync(path.join(directory, file));
+  symlinkSync("../README.md", path.join(directory, file));
+  expectPass(run("git", ["add", "-A", "--", file], { cwd: directory }));
+  expectPass(run("git", ["commit", "-qm", "type change"], { cwd: directory }));
+  const head = run("git", ["rev-parse", "HEAD"], { cwd: directory }).stdout.trim();
+  const result = selectRange(directory, base, head);
+  expectPass(result);
+  assert.match(result.stdout, /impact=application/u);
 });
 
 test("change selector 对坏 SHA fail closed", () => {
