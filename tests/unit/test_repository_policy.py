@@ -99,6 +99,22 @@ def test_repository_policy_accepts_current_tree() -> None:
     ) == []
 
 
+def test_codeowners_contract_and_root_allowance_are_exact(tmp_path: Path) -> None:
+    assert (ROOT / "CODEOWNERS").read_text(encoding="utf-8") == (
+        "[Owner Decisions]\n"
+        "/CODEOWNERS                    @sparrow @root\n"
+        "/docs/programs/**/PRD.md       @sparrow @root\n"
+        "/docs/programs/**/decisions/** @sparrow @root\n"
+    )
+    assert "CODEOWNERS" in policy.STATIC_GOVERNANCE_PATHS
+
+    fake_root_file = tmp_path / "CODEOWNERS.backup"
+    fake_root_file.write_text("@sparrow @root\n", encoding="utf-8")
+    errors = policy.validate_repository_file_set(tmp_path, set())
+
+    assert "repository.unapproved_path: CODEOWNERS.backup" in errors
+
+
 def test_tracked_ignored_venv_credential_fails_closed(tmp_path: Path) -> None:
     repo = _init_git_repo(tmp_path)
     (repo / ".gitignore").write_text(".venv/\n", encoding="utf-8")

@@ -63,6 +63,7 @@ ROLE_SPECS = {
 
 STATIC_GOVERNANCE_PATHS = {
     "AGENTS.md",
+    "CODEOWNERS",
     "agents/COMMON.md",
     *ROLE_SPECS,
     "README.md",
