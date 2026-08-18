@@ -64,8 +64,7 @@ path_rank() {
       ;;
     AGENTS.md|agents/*|README.md|.gitea/issue_template/*.md|\
       .gitea/issue_template/*.yml|.gitea/issue_template/*.yaml|\
-      .gitea/pull_request_template.md|docs/CODE-STANDARDS.md|\
-      scripts/check_repository_policy.py|tests/unit/test_repository_policy.py)
+      .gitea/pull_request_template.md|docs/CODE-STANDARDS.md)
       printf '2\n'
       ;;
     docs/*|LICENSE|LICENSE.*|NOTICE)
