@@ -28,7 +28,7 @@ const EXPECTED_RESULT = {
   current_files: BASE.files.length,
   visual_goldens: 163,
   design_references: 2,
-  governance_files: 19,
+  governance_files: 20,
 };
 const APPROVED_GLOBAL_IGNORES = Object.freeze([
   "dist/**",
@@ -101,6 +101,23 @@ function expectFailure(name, mutate, message) {
     assert.throws(() => validateRepositorySnapshot(snapshot), message);
   });
 }
+
+test("CODEOWNERS contract and root allowance are exact", () => {
+  assert.equal(
+    findFile(BASE, "CODEOWNERS").content,
+    "[Owner Decisions]\n"
+      + "/CODEOWNERS                    @sparrow @root\n"
+      + "/docs/programs/**/PRD.md       @sparrow @root\n"
+      + "/docs/programs/**/decisions/** @sparrow @root\n",
+  );
+  assert.doesNotThrow(() => validateRepositorySnapshot(clone()));
+});
+
+expectFailure(
+  "CODEOWNERS root allowance does not expand to sibling names",
+  (snapshot) => addFile(snapshot, "CODEOWNERS.backup", "@sparrow @root\n"),
+  /unapproved repository file: CODEOWNERS\.backup/u,
+);
 
 function validateGlobalIgnores(ignores) {
   assert.deepEqual(

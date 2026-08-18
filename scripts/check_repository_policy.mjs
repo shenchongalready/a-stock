@@ -69,6 +69,7 @@ export const APPROVED_GOVERNANCE_PATHS = Object.freeze([
   ".gitea/issue_template/verification.md",
   ".gitea/pull_request_template.md",
   "AGENTS.md",
+  "CODEOWNERS",
   "Makefile",
   "README.md",
   "agents/COMMON.md",

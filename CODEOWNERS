@@ -1,0 +1,4 @@
+[Owner Decisions]
+/CODEOWNERS                    @sparrow @root
+/docs/programs/**/PRD.md       @sparrow @root
+/docs/programs/**/decisions/** @sparrow @root
