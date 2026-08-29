@@ -12,21 +12,24 @@ event_name="$2"
 git_ref="$3"
 manifest_root="$4"
 manifest_path="$5"
-registry="crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com"
-repository="$registry/a_stock/astockcc_backend"
+expected_registry="registry.a-stock.cc"
+expected_repository="$expected_registry/a-stock/a-stock-backend"
+registry="${CI_REGISTRY:-}"
+repository="${CI_REGISTRY_IMAGE:-}"
+registry_username="${CI_REGISTRY_USER:-}"
+registry_password="${CI_REGISTRY_PASSWORD:-}"
+job_token="${CI_JOB_TOKEN:-}"
+unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD CI_REGISTRY_PASSWORD
+if [[ -n "$job_token" && "$job_token" == "$registry_password" ]]; then
+  unset CI_JOB_TOKEN
+fi
+unset job_token
 expected_architecture="amd64"
 expected_os="linux"
 release_ref="$repository:$release_sha"
 source_url="https://git.a-stock.cc/a-stock/a-stock-backend/commit/$release_sha"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 manifest_tool="$repo_root/ci/backend_release_manifest.py"
-
-# Capture credentials in shell-only variables and remove both exported names
-# before the first Python or Docker child process is launched.
-acr_username="${ASTOCK_ACR_PUSH_USERNAME:-}"
-unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD
-acr_password=""
-IFS= read -r acr_password || true
 
 if [[ ! "$release_sha" =~ ^[0-9a-f]{40}$ ]]; then
   echo "release must be a full lowercase commit SHA" >&2
@@ -43,12 +46,17 @@ if [[ "$git_ref" != "refs/heads/master" ||
   echo "backend image publishing is restricted to master" >&2
   exit 3
 fi
-if [[ ! "$acr_username" =~ ^[A-Za-z0-9@._-]{1,128}$ ]]; then
-  echo "ACR username secret is missing or invalid" >&2
+if [[ "$registry" != "$expected_registry" ||
+      "$repository" != "$expected_repository" ]]; then
+  echo "GitLab registry identity is invalid" >&2
   exit 2
 fi
-if [[ -z "$acr_password" ]]; then
-  echo "ACR password secret is empty" >&2
+if [[ ! "$registry_username" =~ ^[A-Za-z0-9@._+-]{1,128}$ ]]; then
+  echo "GitLab registry username is missing or invalid" >&2
+  exit 2
+fi
+if [[ -z "$registry_password" ]]; then
+  echo "GitLab registry password is empty" >&2
   exit 2
 fi
 if [[ -z "${RUNNER_TEMP:-}" ]]; then
@@ -125,7 +133,7 @@ verify_image_identity "$local_image"
 local_content_fingerprint="$(content_fingerprint_for "$local_image")"
 
 unset DOCKER_CONFIG
-docker_config="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/.docker-acr-ci.XXXXXX")"
+docker_config="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/.docker-gitlab-ci.XXXXXX")"
 chmod 0700 "$docker_config"
 manifest_probe_error="$docker_config/manifest-inspect.error"
 owned_refs=()
@@ -142,13 +150,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if ! printf '%s' "$acr_password" |
+if ! printf '%s' "$registry_password" |
   DOCKER_CONFIG="$docker_config" docker login "$registry" \
-    --username "$acr_username" --password-stdin >/dev/null 2>&1; then
-  echo "ACR login failed" >&2
+    --username "$registry_username" --password-stdin >/dev/null 2>&1; then
+  echo "GitLab registry login failed" >&2
   exit 6
 fi
-unset acr_password acr_username
+unset registry_password registry_username
 
 pull_with_bounded_retry() {
   local reference="$1"

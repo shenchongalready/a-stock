@@ -12,10 +12,7 @@ import tempfile
 from typing import Any
 
 
-REGISTRY_REPOSITORY = (
-    "crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com/"
-    "a_stock/astockcc_backend"
-)
+REGISTRY_REPOSITORY = "registry.a-stock.cc/a-stock/a-stock-backend"
 IMAGE_PATTERN = re.compile(
     rf"^{re.escape(REGISTRY_REPOSITORY)}@sha256:[0-9a-f]{{64}}$"
 )
@@ -93,11 +90,11 @@ def validate_document(document: object) -> dict[str, object]:
         fail("backend release manifest schema_version must be 1")
     if document["component"] != "backend":
         fail("backend release manifest component must be backend")
-    if document["repository"] != "a-stock-backend":
+    if document["repository"] != REGISTRY_REPOSITORY:
         fail("backend release manifest repository is invalid")
     image = document["image"]
     if not isinstance(image, str) or not IMAGE_PATTERN.fullmatch(image):
-        fail("backend release manifest image must be the VPC repository digest")
+        fail("backend release manifest image must be the approved repository digest")
     if document["architecture"] != "amd64":
         fail("backend release manifest architecture must be amd64")
     revision = document["revision"]
@@ -193,7 +190,7 @@ def write_manifest(
         {
             "schema_version": 1,
             "component": "backend",
-            "repository": "a-stock-backend",
+            "repository": REGISTRY_REPOSITORY,
             "image": image,
             "architecture": "amd64",
             "revision": revision,

@@ -31,8 +31,8 @@ HEAD = subprocess.check_output(
     text=True,
 ).strip()
 IMAGE = (
-    "crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com/"
-    f"a_stock/astockcc_backend@sha256:{'b' * 64}"
+    "registry.a-stock.cc/a-stock/"
+    f"a-stock-backend@sha256:{'b' * 64}"
 )
 TARGET_MASTER = "c" * 40
 TOKEN_MARKER = "R2_HANDOFF_TOKEN_MARKER_1234567890"

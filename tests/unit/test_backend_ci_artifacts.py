@@ -21,8 +21,13 @@ BUILD = ROOT / "ci/ci_build_backend_image.sh"
 PUBLISH = ROOT / "ci/ci_publish_backend_image.sh"
 MANIFEST = ROOT / "ci/backend_release_manifest.py"
 RETIRED_WORKFLOW_ROOT = ROOT / ".gitea/workflows"
-REGISTRY = "crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com"
-REPOSITORY = f"{REGISTRY}/a_stock/astockcc_backend"
+REGISTRY = "registry.a-stock.cc"
+REPOSITORY = f"{REGISTRY}/a-stock/a-stock-backend"
+LEGACY_REPOSITORY = (
+    "crpi" "-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr."
+    "ali" "yuncs.com/"
+    "a_stock/astockcc_backend"
+)
 SHA = "a" * 40
 DIGEST = "b" * 64
 RUN_KEY = "run-test-1"
@@ -551,7 +556,7 @@ def test_release_manifest_is_exact_deterministic_and_current(tmp_path: Path) -> 
     assert json.loads(first) == {
         "schema_version": 1,
         "component": "backend",
-        "repository": "a-stock-backend",
+        "repository": REPOSITORY,
         "image": image,
         "architecture": "amd64",
         "revision": SHA,
@@ -564,11 +569,12 @@ def test_release_manifest_is_exact_deterministic_and_current(tmp_path: Path) -> 
     [
         {"unknown": "field"},
         {"component": "web"},
-        {"repository": "a-stock"},
+        {"repository": "a-stock-backend"},
         {"architecture": "arm64"},
         {"revision": "short"},
         {"alembic_head": ""},
         {"image": f"{REPOSITORY}:latest@sha256:{DIGEST}"},
+        {"image": f"{LEGACY_REPOSITORY}@sha256:{DIGEST}"},
         {"image": f"docker.io/a-stock/backend@sha256:{DIGEST}"},
     ],
 )
@@ -579,7 +585,7 @@ def test_release_manifest_rejects_wrong_or_unknown_identity(
     document: dict[str, object] = {
         "schema_version": 1,
         "component": "backend",
-        "repository": "a-stock-backend",
+        "repository": REPOSITORY,
         "image": f"{REPOSITORY}@sha256:{DIGEST}",
         "architecture": "amd64",
         "revision": SHA,
@@ -974,18 +980,21 @@ def test_scripts_pin_backend_registry_platform_and_offline_inputs() -> None:
     assert "ci/ci_verify_uv_cache.sh" in build
     assert "deploy/" not in gate
     assert REGISTRY in publish
-    assert 'repository="$registry/a_stock/astockcc_backend"' in publish
+    assert 'registry="${CI_REGISTRY:-}"' in publish
+    assert 'repository="${CI_REGISTRY_IMAGE:-}"' in publish
+    assert 'expected_repository="$expected_registry/a-stock/a-stock-backend"' in publish
     assert ":latest" not in publish
-    assert "ASTOCK_ACR_PUSH_USERNAME" in publish
-    assert publish.count("ASTOCK_ACR_PUSH_PASSWORD") == 1
+    assert 'registry_username="${CI_REGISTRY_USER:-}"' in publish
+    assert 'registry_password="${CI_REGISTRY_PASSWORD:-}"' in publish
     assert "--password-stdin" in publish
     assert "DOCKER_CONFIG" in publish
-    credential_capture = publish.index('acr_username="${ASTOCK_ACR_PUSH_USERNAME:-}"')
-    credential_unset = publish.index(
-        "unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD"
+    credential_capture = publish.index(
+        'registry_password="${CI_REGISTRY_PASSWORD:-}"'
     )
+    credential_unset = publish.index("unset ASTOCK_ACR_PUSH_USERNAME")
+    job_token_unset = publish.index("unset CI_JOB_TOKEN")
     first_child = min(publish.index("python3 "), publish.index("docker image inspect"))
-    assert credential_capture < credential_unset < first_child
+    assert credential_capture < credential_unset < job_token_unset < first_child
     assert (
         'expected_manifest_root="$RUNNER_TEMP/'
         'a-stock-backend-release-$resource_key"' in publish
@@ -1010,7 +1019,12 @@ import sys
 args = sys.argv[1:]
 if any(
     name in os.environ
-    for name in ("ASTOCK_ACR_PUSH_USERNAME", "ASTOCK_ACR_PUSH_PASSWORD")
+    for name in (
+        "ASTOCK_ACR_PUSH_USERNAME",
+        "ASTOCK_ACR_PUSH_PASSWORD",
+        "CI_REGISTRY_PASSWORD",
+        "CI_JOB_TOKEN",
+    )
 ):
     print("credential-env-leak", file=sys.stderr)
     raise SystemExit(97)
@@ -1060,7 +1074,7 @@ def _install_hostile_python(bin_dir: Path, log: Path) -> None:
     wrapper = bin_dir / "python3"
     wrapper.write_text(
         f"""#!/bin/sh
-if env | grep -Eq '^ASTOCK_ACR_PUSH_(USERNAME|PASSWORD)='; then
+if env | grep -Eq '^(ASTOCK_ACR_PUSH_(USERNAME|PASSWORD)|CI_REGISTRY_PASSWORD|CI_JOB_TOKEN)='; then
   echo credential-env-leak >&2
   exit 97
 fi
@@ -1092,7 +1106,11 @@ def _publish_env(
             "FAKE_RELEASE": SHA,
             "FAKE_REPOSITORY": REPOSITORY,
             "FAKE_DIGEST": DIGEST,
-            "ASTOCK_ACR_PUSH_USERNAME": "backend-publisher",
+            "CI_REGISTRY": REGISTRY,
+            "CI_REGISTRY_IMAGE": REPOSITORY,
+            "CI_REGISTRY_USER": "gitlab-ci-token",
+            "CI_REGISTRY_PASSWORD": "job-token",
+            "CI_JOB_TOKEN": "job-token",
             "ASTOCK_CI_RUN_KEY": RUN_KEY,
             "RUNNER_TEMP": str(tmp_path),
         }
@@ -1193,8 +1211,11 @@ def test_publish_children_never_inherit_credentials_or_emit_markers(
     password_marker = "password-marker-456"
     env.update(
         {
-            "ASTOCK_ACR_PUSH_USERNAME": username_marker,
-            "ASTOCK_ACR_PUSH_PASSWORD": password_marker,
+            "CI_REGISTRY_USER": username_marker,
+            "CI_REGISTRY_PASSWORD": password_marker,
+            "CI_JOB_TOKEN": password_marker,
+            "ASTOCK_ACR_PUSH_USERNAME": "ignored-legacy-user",
+            "ASTOCK_ACR_PUSH_PASSWORD": "ignored-legacy-password",
             "FAKE_REMOTE_EXISTS": "1",
         }
     )

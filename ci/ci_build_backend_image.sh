@@ -9,7 +9,7 @@ fi
 release_sha="$1"
 expected_architecture="amd64"
 expected_os="linux"
-vpc_registry="crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com"
+base_repository="registry.a-stock.cc/a-stock/a-stock-backend"
 source_url="https://git.a-stock.cc/a-stock/a-stock-backend/commit/$release_sha"
 debian_mirror="mirrors.aliyun.com"
 expected_wheel_sha="6d57d5e86a526e33f85a12cbb9a4e078c56aa3de9c2057981771916968863810"
@@ -39,8 +39,8 @@ require_digest_image() {
     echo "$selector_name must not combine a tag with a digest" >&2
     return 2
   fi
-  if [[ "$repository" != "$vpc_registry/"* ]]; then
-    echo "$selector_name must use the VPC registry" >&2
+  if [[ "$repository" != "$base_repository" ]]; then
+    echo "$selector_name must use the approved backend base repository" >&2
     return 2
   fi
 }
