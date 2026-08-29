@@ -75,14 +75,14 @@ verify_image_identity() {
   local image="$1"
   local architecture os revision source
 
-  architecture="$(docker image inspect "$image" --format '{{.Architecture}}')"
-  os="$(docker image inspect "$image" --format '{{.Os}}')"
+  architecture="$(docker_isolated image inspect "$image" --format '{{.Architecture}}')"
+  os="$(docker_isolated image inspect "$image" --format '{{.Os}}')"
   revision="$(
-    docker image inspect "$image" \
+    docker_isolated image inspect "$image" \
       --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
   )"
   source="$(
-    docker image inspect "$image" \
+    docker_isolated image inspect "$image" \
       --format '{{index .Config.Labels "org.opencontainers.image.source"}}'
   )"
   if [[ "$architecture" != "$expected_architecture" || "$os" != "$expected_os" ]]; then
@@ -100,7 +100,7 @@ content_fingerprint_for() {
   local payload
 
   payload="$(
-    docker image inspect "$image" \
+    docker_isolated image inspect "$image" \
       --format '{{json .Architecture}}|{{json .Os}}|{{json .Config}}|{{json .RootFS}}'
   )"
   printf '%s' "$payload" |
@@ -123,14 +123,11 @@ repo_digest_for() {
       return 0
     fi
   done < <(
-    docker image inspect "$image" \
+    docker_isolated image inspect "$image" \
       --format '{{range .RepoDigests}}{{println .}}{{end}}'
   )
   return 1
 }
-
-verify_image_identity "$local_image"
-local_content_fingerprint="$(content_fingerprint_for "$local_image")"
 
 unset DOCKER_CONFIG
 docker_config="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/.docker-gitlab-ci.XXXXXX")"
@@ -138,20 +135,27 @@ chmod 0700 "$docker_config"
 manifest_probe_error="$docker_config/manifest-inspect.error"
 owned_refs=()
 
+docker_isolated() {
+  env -u DOCKER_AUTH_CONFIG DOCKER_CONFIG="$docker_config" docker "$@"
+}
+
 cleanup() {
   local ref
   for ref in "${owned_refs[@]}"; do
-    docker image rm "$ref" >/dev/null || true
+    docker_isolated image rm "$ref" >/dev/null || true
   done
   if [[ -n "${docker_config:-}" && -d "$docker_config" ]]; then
-    DOCKER_CONFIG="$docker_config" docker logout "$registry" >/dev/null || true
+    docker_isolated logout "$registry" >/dev/null || true
     rm -rf -- "$docker_config"
   fi
 }
 trap cleanup EXIT
 
+verify_image_identity "$local_image"
+local_content_fingerprint="$(content_fingerprint_for "$local_image")"
+
 if ! printf '%s' "$registry_password" |
-  DOCKER_CONFIG="$docker_config" docker login "$registry" \
+  docker_isolated login "$registry" \
     --username "$registry_username" --password-stdin >/dev/null; then
   echo "GitLab registry login failed" >&2
   exit 6
@@ -167,7 +171,7 @@ pull_with_bounded_retry() {
     if (( delay > 0 )); then
       sleep "$delay"
     fi
-    if DOCKER_CONFIG="$docker_config" docker pull \
+    if docker_isolated pull \
       --quiet --platform "linux/$expected_architecture" "$reference" \
       >/dev/null; then
       return 0
@@ -179,7 +183,7 @@ pull_with_bounded_retry() {
 : >"$manifest_probe_error"
 chmod 0600 "$manifest_probe_error"
 remote_exists=false
-if DOCKER_CONFIG="$docker_config" docker manifest inspect "$release_ref" \
+if docker_isolated manifest inspect "$release_ref" \
   >/dev/null 2>"$manifest_probe_error"; then
   remote_exists=true
 elif grep -Eiq \
@@ -193,18 +197,18 @@ fi
 rm -f "$manifest_probe_error"
 
 if [[ "$remote_exists" != "true" ]]; then
-  docker tag "$local_image" "$release_ref"
+  docker_isolated tag "$local_image" "$release_ref"
   owned_refs+=("$release_ref")
   printf 'backend_push_target=%s\n' "$release_ref"
   printf 'backend_ci_registry_image=%s\n' "$repository"
-  if ! DOCKER_CONFIG="$docker_config" docker push --quiet "$release_ref" \
+  if ! docker_isolated push --quiet "$release_ref" \
     >/dev/null; then
     echo "backend image push failed" >&2
     exit 6
   fi
 fi
 
-docker image rm "$release_ref" >/dev/null || true
+docker_isolated image rm "$release_ref" >/dev/null || true
 if ! pull_with_bounded_retry "$release_ref"; then
   echo "backend canonical release tag pull failed" >&2
   exit 6
@@ -215,13 +219,13 @@ repo_digest="$(repo_digest_for "$release_ref")" || {
   exit 4
 }
 
-docker image rm "$release_ref" >/dev/null || true
+docker_isolated image rm "$release_ref" >/dev/null || true
 if ! pull_with_bounded_retry "$repo_digest"; then
   echo "backend digest re-pull failed" >&2
   exit 6
 fi
 owned_refs+=("$repo_digest")
-if ! docker image inspect "$repo_digest" \
+if ! docker_isolated image inspect "$repo_digest" \
   --format '{{range .RepoDigests}}{{println .}}{{end}}' |
   grep -Fqx -- "$repo_digest"; then
   echo "backend digest mismatch after re-pull" >&2

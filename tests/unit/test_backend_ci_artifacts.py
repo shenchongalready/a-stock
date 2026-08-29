@@ -1018,6 +1018,15 @@ from pathlib import Path
 import sys
 
 args = sys.argv[1:]
+if "DOCKER_AUTH_CONFIG" in os.environ:
+    print("runner-auth-env-leak", file=sys.stderr)
+    raise SystemExit(98)
+expected_docker_config_parent = os.environ.get("FAKE_EXPECT_DOCKER_CONFIG_PARENT")
+if expected_docker_config_parent:
+    docker_config = os.environ.get("DOCKER_CONFIG", "")
+    if not docker_config or Path(docker_config).parent != Path(expected_docker_config_parent):
+        print("publisher-docker-config-mismatch", file=sys.stderr)
+        raise SystemExit(99)
 if any(
     name in os.environ
     for name in (
@@ -1207,6 +1216,35 @@ def test_publish_preserves_docker_push_stderr(tmp_path: Path) -> None:
     assert "registry-upload-diagnostic" in completed.stderr
     assert "backend image push failed" in completed.stderr
     assert "secret" not in (completed.stdout + completed.stderr)
+
+
+def test_publish_docker_calls_ignore_runner_auth_config(tmp_path: Path) -> None:
+    env, log = _publish_env(tmp_path)
+    env.update(
+        {
+            "DOCKER_AUTH_CONFIG": '{"auths":{"registry.a-stock.cc":{"auth":"read-only"}}}',
+            "FAKE_EXPECT_DOCKER_CONFIG_PARENT": str(tmp_path),
+        }
+    )
+    manifest_root = _manifest_root(tmp_path)
+    manifest = manifest_root / "manifest.json"
+
+    completed = _run(
+        PUBLISH,
+        SHA,
+        "push",
+        "refs/heads/master",
+        manifest_root,
+        manifest,
+        env=env,
+        input_text="secret",
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    output = completed.stdout + completed.stderr
+    assert "runner-auth-env-leak" not in output
+    assert "publisher-docker-config-mismatch" not in output
+    assert log.read_text(encoding="utf-8").splitlines()
 
 
 def test_publish_existing_conflict_fails_without_push_or_manifest(
