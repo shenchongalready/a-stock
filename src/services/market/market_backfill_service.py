@@ -23,9 +23,63 @@ from src.services.market.market_backfill_parts.common import *  # noqa: F401,F40
 from src.services.market.market_backfill_parts.jobs import *  # noqa: F401,F403
 from src.services.market.market_backfill_parts.writers import *  # noqa: F401,F403
 from src.services.market.market_backfill_parts.runner import *  # noqa: F401,F403
+from src.infrastructure.tushare_client import MarketSyncPreconditionError
 
 
 # ----- public API -----------------------------------------------------------
+
+MARKET_SYNC_JOB_STALE_AFTER = timedelta(hours=24)
+
+
+def _parse_started_at(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if value in (None, ""):
+        return None
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def _running_job_with_stale_recovery() -> dict[str, Any] | None:
+    """Return the active sync job after failing closed stale RUNNING rows."""
+    while running := _running_job():
+        started_at = _parse_started_at(running.get("started_at"))
+        if started_at is None:
+            return running
+        now = datetime.now(tz=started_at.tzinfo) if started_at.tzinfo is not None else datetime.now()
+        cutoff = now - MARKET_SYNC_JOB_STALE_AFTER
+        if started_at > cutoff:
+            return running
+        job_id = running.get("id")
+        if job_id is None:
+            return running
+        note = "stale-running-reclaimed-before-new-sync"
+        updated = pg_execute(
+            """
+            UPDATE sync_jobs
+            SET status = 'FAILED', error_message = :error_message, finished_at = :finished_at
+            WHERE id = :job_id AND status = 'RUNNING' AND started_at <= :cutoff
+            """,
+            {
+                "error_message": note,
+                "finished_at": now,
+                "job_id": int(job_id),
+                "cutoff": cutoff,
+            },
+        )
+        if not updated:
+            continue
+        logger.warning("reclaimed stale market sync job id=%s started_at=%s", job_id, started_at)
+    return None
+
+
+def _ensure_market_sync_preconditions(*, missing_message: str, running_message: str) -> None:
+    if not config_service.is_system_tushare_configured():
+        raise MarketSyncPreconditionError(missing_message)
+    if _running_job_with_stale_recovery():
+        raise MarketSyncPreconditionError(running_message)
 
 def _validate_datasets(datasets: Iterable[str] | None) -> list[str]:
     if not datasets:
@@ -40,10 +94,10 @@ def _validate_datasets(datasets: Iterable[str] | None) -> list[str]:
 
 
 def start_backfill(years: int = 3, end_date: date | None = None, datasets: Iterable[str] | None = None) -> dict[str, Any]:
-    if not config_service.is_system_tushare_configured():
-        raise TushareClientError("Tushare missing; configure it in admin settings")
-    if _running_job():
-        raise TushareClientError("another sync job is running; cancel it first")
+    _ensure_market_sync_preconditions(
+        missing_message="Tushare missing; configure it in admin settings",
+        running_message="another sync job is running; cancel it first",
+    )
     ds_list = _validate_datasets(datasets)
     resolved_years = int(years or getattr(settings, "market_backfill_years", 3) or 3)
     end = end_date or date.today()
@@ -79,10 +133,10 @@ def run_backfill_sync(
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    if not config_service.is_system_tushare_configured():
-        raise TushareClientError("Tushare missing; configure it in admin settings")
-    if _running_job():
-        raise TushareClientError("another sync job is running; cancel it first")
+    _ensure_market_sync_preconditions(
+        missing_message="Tushare missing; configure it in admin settings",
+        running_message="another sync job is running; cancel it first",
+    )
     ds_list = _validate_datasets(datasets)
     resolved_years = int(years or getattr(settings, "market_backfill_years", 3) or 3)
     end = end_date or date.today()
@@ -123,10 +177,10 @@ def start_incremental(
     datasets: Iterable[str] | None = None,
     end_date: date | None = None,
 ) -> dict[str, Any]:
-    if not config_service.is_system_tushare_configured():
-        raise TushareClientError("Tushare missing")
-    if _running_job():
-        raise TushareClientError("another sync job is running")
+    _ensure_market_sync_preconditions(
+        missing_message="Tushare missing",
+        running_message="another sync job is running",
+    )
     ds_list = _validate_datasets(datasets)
     end = end_date or date.today()
     start = end - timedelta(days=max(int(days_back), 1))
@@ -153,10 +207,10 @@ def run_incremental_sync(
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    if not config_service.is_system_tushare_configured():
-        raise TushareClientError("Tushare missing")
-    if _running_job():
-        raise TushareClientError("another sync job is running")
+    _ensure_market_sync_preconditions(
+        missing_message="Tushare missing",
+        running_message="another sync job is running",
+    )
     ds_list = _validate_datasets(datasets)
     end = end_date or date.today()
     start = end - timedelta(days=max(int(days_back), 1))
@@ -191,10 +245,10 @@ def run_repair_sync(
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    if not config_service.is_system_tushare_configured():
-        raise TushareClientError("Tushare missing")
-    if _running_job():
-        raise TushareClientError("another sync job is running")
+    _ensure_market_sync_preconditions(
+        missing_message="Tushare missing",
+        running_message="another sync job is running",
+    )
     ds_list = _validate_datasets(datasets)
     end = end_date or date.today()
     start = start_date or (end - timedelta(days=366 * 3))

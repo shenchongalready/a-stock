@@ -44,6 +44,15 @@ class TushareClientError(RuntimeError):
     pass
 
 
+class MarketSyncPreconditionError(TushareClientError):
+    """Local market-sync precondition failed before any provider call.
+
+    It remains compatible with existing ``TushareClientError`` consumers while
+    giving task telemetry a distinct exception type for configuration and
+    concurrency conflicts.
+    """
+
+
 class TushareCooldownError(TushareClientError):
     """Provider cooldown is active; callers reschedule instead of sleeping."""
 

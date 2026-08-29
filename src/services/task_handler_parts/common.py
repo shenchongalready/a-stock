@@ -104,8 +104,17 @@ def _finalize_market_job(task_id: int, result: dict[str, Any]) -> dict[str, Any]
     if status == "CANCELLED" or is_task_cancellation_requested(task_id):
         mark_task_cancelled(task_id, result=result)
         return {"cancelled": True, "result": result}
-    if status == "FAILED":
+    if result.get("job_id") is None:
+        return result
+    if status != "DONE":
         raise RuntimeError(str(sync_job.get("error_message") or "market sync job failed"))
+    fail_days = int(sync_job.get("fail_days") or 0)
+    done_days = int(sync_job.get("done_days") or 0)
+    total_days = int(sync_job.get("total_days") or 0)
+    if fail_days or (total_days > 0 and done_days != total_days):
+        raise RuntimeError(
+            str(sync_job.get("error_message") or f"market sync incomplete: done={done_days} fail={fail_days} total={total_days}")
+        )
     return result
 
 __all__ = [name for name in globals() if not name.startswith("__")]

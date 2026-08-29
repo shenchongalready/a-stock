@@ -52,7 +52,7 @@ def _process_one(client: TushareClient, ds: str, d: date) -> tuple[str, date, st
         return (ds, d, "FAIL", 0, err)
 
 
-def _run_loop(
+def _run_loop_body(
     job_id: int,
     datasets: list[str],
     trade_dates: list[date],
@@ -143,15 +143,58 @@ def _run_loop(
     finally:
         pool.shutdown(wait=True)
 
+    terminal_status = "FAILED" if fail else "DONE"
+    terminal_fields: dict[str, Any] = {
+        "done_days": done,
+        "fail_days": fail,
+        "total_rows": total_rows,
+        "status": terminal_status,
+        "finished_at": datetime.now(),
+    }
+    if fail:
+        terminal_fields["error_message"] = f"{fail} of {total_units} sync units failed"
     _update_job(
         job_id,
-        done_days=done,
-        fail_days=fail,
-        total_rows=total_rows,
-        status="DONE",
-        finished_at=datetime.now(),
+        **terminal_fields,
     )
-    logger.info("backfill job %s finished done=%d fail=%d rows=%d", job_id, done, fail, total_rows)
+    logger.info(
+        "backfill job %s finished status=%s done=%d fail=%d rows=%d",
+        job_id,
+        terminal_status,
+        done,
+        fail,
+        total_rows,
+    )
+
+
+def _run_loop(
+    job_id: int,
+    datasets: list[str],
+    trade_dates: list[date],
+    *,
+    progress_callback: Callable[[int, int, str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+) -> None:
+    """Run one sync job and terminalize every escaping exception."""
+    try:
+        _run_loop_body(
+            job_id,
+            datasets,
+            trade_dates,
+            progress_callback=progress_callback,
+            cancel_check=cancel_check,
+        )
+    except Exception as exc:
+        try:
+            _update_job(
+                job_id,
+                status="FAILED",
+                error_message=str(exc)[:300] or type(exc).__name__,
+                finished_at=datetime.now(),
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("failed to terminalize market sync job id=%s", job_id)
+        raise
 
 
 __all__ = ["_process_one", "_run_loop"]
