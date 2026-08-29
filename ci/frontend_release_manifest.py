@@ -10,10 +10,9 @@ import re
 import sys
 from typing import Any
 
-REPOSITORY = "a-stock-frontend"
+REPOSITORY = "registry.a-stock.cc/a-stock/a-stock-frontend"
 IMAGE_RE = re.compile(
-    r"^crpi-m2vxznzfd8t47jx5-vpc\.cn-hangzhou\.personal\.cr\.aliyuncs\.com/"
-    r"a_stock/astockcc_web@sha256:[0-9a-f]{64}$"
+    r"^registry\.a-stock\.cc/a-stock/a-stock-frontend@sha256:[0-9a-f]{64}$"
 )
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 KEYS = {

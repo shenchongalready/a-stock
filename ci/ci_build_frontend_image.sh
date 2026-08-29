@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly node_image="crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com/a_stock/astockcc_web@sha256:bebb136d00598e6b11c09fb24277f48dce36d6f7511c43e89d929f9e206fa71c"
-readonly caddy_image="crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com/a_stock/astockcc_web@sha256:c02101f3513885d1f1980f73fdbe1b00ba47d4f19bd8883c44f5864eff5d704c"
+readonly node_image="registry.a-stock.cc/a-stock/a-stock-frontend@sha256:bebb136d00598e6b11c09fb24277f48dce36d6f7511c43e89d929f9e206fa71c"
+readonly caddy_image="registry.a-stock.cc/a-stock/a-stock-frontend@sha256:c02101f3513885d1f1980f73fdbe1b00ba47d4f19bd8883c44f5864eff5d704c"
 readonly source_base="https://git.a-stock.cc/a-stock/a-stock-frontend/commit"
 
 die() {

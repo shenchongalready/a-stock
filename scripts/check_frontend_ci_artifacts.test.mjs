@@ -24,8 +24,10 @@ import test from "node:test";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHA = "1".repeat(40);
 const DIGEST = `sha256:${"2".repeat(64)}`;
-const REPOSITORY =
-  "crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com/a_stock/astockcc_web";
+const REPOSITORY = "registry.a-stock.cc/a-stock/a-stock-frontend";
+const LEGACY_REPOSITORY = [
+  "cr", "pi-retired-vpc.cn-hangzhou.personal.cr.", "aliyu", "ncs.com/a_stock/astockcc_web",
+].join("");
 const SOURCE = `https://git.a-stock.cc/a-stock/a-stock-frontend/commit/${SHA}`;
 const TARGET_PATHS = [
   "releases/frontend/current.json",
@@ -47,6 +49,8 @@ function run(command, args, options = {}) {
   const inheritedEnv = { ...process.env };
   delete inheritedEnv.ASTOCK_ACR_PUSH_USERNAME;
   delete inheritedEnv.ASTOCK_ACR_PUSH_PASSWORD;
+  delete inheritedEnv.CI_REGISTRY_PASSWORD;
+  delete inheritedEnv.CI_JOB_TOKEN;
   return spawnSync(command, args, {
     cwd: options.cwd ?? ROOT,
     env: { ...inheritedEnv, ...options.env },
@@ -399,7 +403,7 @@ test("release/handoff manifest canonical、精确且绑定 digest", () => {
     architecture: "amd64",
     component: "frontend",
     image: `${REPOSITORY}@${DIGEST}`,
-    repository: "a-stock-frontend",
+    repository: REPOSITORY,
     revision: SHA,
     schema_version: 1,
   });
@@ -414,6 +418,7 @@ for (const [name, image, revision] of [
   ["普通 tag", `${REPOSITORY}:latest`, SHA],
   ["坏 digest", `${REPOSITORY}@sha256:bad`, SHA],
   ["错误 repo", `registry.invalid/frontend@${DIGEST}`, SHA],
+  ["旧镜像仓库", `${LEGACY_REPOSITORY}@${DIGEST}`, SHA],
   ["坏 revision", `${REPOSITORY}@${DIGEST}`, "short"],
 ]) {
   test(`release manifest 拒绝${name}`, () => {
@@ -426,6 +431,24 @@ for (const [name, image, revision] of [
     ]), /frontend release manifest/u);
   });
 }
+
+test("release manifest 拒绝短 repository", () => {
+  const candidate = path.join(temporary("short-repository"), "release.json");
+  writeFileSync(candidate, JSON.stringify({
+    architecture: "amd64",
+    component: "frontend",
+    image: `${REPOSITORY}@${DIGEST}`,
+    repository: "a-stock-frontend",
+    revision: SHA,
+    schema_version: 1,
+  }));
+  const validation = run("python3", [
+    "-c",
+    "import json, pathlib, sys; from ci.frontend_release_manifest import validate_manifest; validate_manifest(json.loads(pathlib.Path(sys.argv[1]).read_text()))",
+    candidate,
+  ]);
+  expectFail(validation, /release manifest identity invalid/u);
+});
 
 function installFakeDocker(directory) {
   const executable = path.join(directory, "docker");
@@ -449,9 +472,15 @@ hostile_fail() {
   exit "\${FAKE_HOSTILE_STATUS:-88}"
 }
 if [[ "\${FAKE_REQUIRE_SECRET_ENV_CLEARED:-0}" == 1 ]] \
-  && [[ -n "\${ASTOCK_ACR_PUSH_USERNAME:-}\${ASTOCK_ACR_PUSH_PASSWORD:-}" ]]; then
+  && [[ -n "\${ASTOCK_ACR_PUSH_USERNAME:-}\${ASTOCK_ACR_PUSH_PASSWORD:-}\
+\${CI_REGISTRY_PASSWORD:-}\${CI_JOB_TOKEN:-}" ]]; then
   printf 'ambient credential leaked\\n' >&2
   exit 91
+fi
+if [[ "\${FAKE_REQUIRE_SECRET_ENV_CLEARED:-0}" == 1 \
+  && -n "\${DOCKER_AUTH_CONFIG+x}" ]]; then
+  printf 'runner auth config leaked\\n' >&2
+  exit 92
 fi
 cmd="$1"; shift
 if [[ "$cmd" == image && "$1" == inspect ]]; then
@@ -586,8 +615,12 @@ function dockerEnvironment(directory, overrides = {}) {
     GITHUB_SHA: SHA,
     GITHUB_OUTPUT: output,
     RUNNER_TEMP: runner,
-    ASTOCK_ACR_PUSH_USERNAME: "fixture-user",
-    ASTOCK_ACR_PUSH_PASSWORD: ["credential", "marker"].join("-"),
+    CI_REGISTRY: "registry.a-stock.cc",
+    CI_REGISTRY_IMAGE: REPOSITORY,
+    CI_REGISTRY_USER: "gitlab-ci-token",
+    CI_REGISTRY_PASSWORD: ["credential", "marker"].join("-"),
+    CI_JOB_TOKEN: ["credential", "marker"].join("-"),
+    DOCKER_AUTH_CONFIG: '{"auths":{"registry.a-stock.cc":{"auth":"read-only"}}}',
     FAKE_REQUIRE_SECRET_ENV_CLEARED: "1",
     ...overrides,
   };
@@ -601,8 +634,9 @@ function cleanupPublish(env) {
   ], {
     env: {
       ...env,
-      ASTOCK_ACR_PUSH_USERNAME: "",
-      ASTOCK_ACR_PUSH_PASSWORD: "",
+      CI_REGISTRY_USER: "",
+      CI_REGISTRY_PASSWORD: "",
+      CI_JOB_TOKEN: "",
     },
   });
 }
@@ -738,6 +772,8 @@ test("amd64 build 使用两份固定 digest 并核 revision/source", () => {
   expectPass(result);
   assert.match(result.stdout, /architecture=amd64/u);
   const calls = readFileSync(env.FAKE_DOCKER_LOG, "utf8");
+  assert.match(calls, new RegExp(`${REPOSITORY}@sha256:bebb136d00598e6b11c09fb24277f48dce36d6f7511c43e89d929f9e206fa71c`));
+  assert.match(calls, new RegExp(`${REPOSITORY}@sha256:c02101f3513885d1f1980f73fdbe1b00ba47d4f19bd8883c44f5864eff5d704c`));
   assert.match(calls, /bebb136d00598e6b11c09fb24277f48dce36d6f7511c43e89d929f9e206fa71c/u);
   assert.match(calls, /c02101f3513885d1f1980f73fdbe1b00ba47d4f19bd8883c44f5864eff5d704c/u);
   assert.match(calls, /buildx build --platform linux\/amd64 --load/u);
@@ -1207,7 +1243,7 @@ test("远端存在性探测异常时 fail closed 且零 push", () => {
   );
 });
 
-test("ACR 精确 no such manifest 进入首发且只 push 一次", () => {
+test("registry 精确 no such manifest 进入首发且只 push 一次", () => {
   const directory = temporary("publish-acr-no-such-manifest");
   const remoteTag = `${REPOSITORY}:sha-${SHA}`;
   const env = dockerEnvironment(directory, {
@@ -1356,7 +1392,7 @@ exit 99
     script,
     `astock-frontend-ci:${SHA}-runner-output`,
   ], { env: baseEnv });
-  expectFail(accepted, /ACR credentials missing/u);
+  expectFail(accepted, /GitLab registry identity invalid/u);
   assert.doesNotMatch(accepted.stderr, /GITHUB_OUTPUT/u);
   assert.equal(readFileSync(dockerLog, "utf8"), "");
 

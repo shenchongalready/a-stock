@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly repository="crpi-m2vxznzfd8t47jx5-vpc.cn-hangzhou.personal.cr.aliyuncs.com/a_stock/astockcc_web"
-readonly registry="${repository%%/*}"
+readonly expected_registry="registry.a-stock.cc"
+readonly expected_repository="$expected_registry/a-stock/a-stock-frontend"
+registry="${CI_REGISTRY:-}"
+repository="${CI_REGISTRY_IMAGE:-}"
+registry_username="${CI_REGISTRY_USER:-}"
+registry_password="${CI_REGISTRY_PASSWORD:-}"
+job_token="${CI_JOB_TOKEN:-}"
+unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD CI_REGISTRY_PASSWORD
+if [[ -n "$job_token" && "$job_token" == "$registry_password" ]]; then
+  unset CI_JOB_TOKEN
+fi
+unset job_token
 readonly source_base="https://git.a-stock.cc/a-stock/a-stock-frontend/commit"
 readonly trusted_run_alias="/var/run"
 readonly trusted_run_target="/run"
@@ -90,14 +100,17 @@ capture_docker() {
   local operation="$1"
   shift
   prepare_docker_capture "$operation"
-  docker "$@" >"$docker_stdout_file" 2>"$docker_stderr_file"
+  env -u DOCKER_AUTH_CONFIG DOCKER_CONFIG="$DOCKER_CONFIG" \
+    docker "$@" >"$docker_stdout_file" 2>"$docker_stderr_file"
 }
 
 capture_docker_input() {
   local operation="$1" input="$2"
   shift 2
   prepare_docker_capture "$operation"
-  printf '%s' "$input" | docker "$@" >"$docker_stdout_file" 2>"$docker_stderr_file"
+  printf '%s' "$input" | \
+    env -u DOCKER_AUTH_CONFIG DOCKER_CONFIG="$DOCKER_CONFIG" \
+      docker "$@" >"$docker_stdout_file" 2>"$docker_stderr_file"
 }
 
 discard_docker_capture() {
@@ -276,6 +289,8 @@ runner_temp="${RUNNER_TEMP:-}"
 run_dir="${runner_temp}/astock-frontend-${run_key}"
 
 if [[ "${1:-}" == "--cleanup" ]]; then
+  [[ "$registry" == "$expected_registry" && "$repository" == "$expected_repository" ]] \
+    || die "GitLab registry identity invalid"
   local_image="${2:-}"
   [[ "$local_image" == "astock-frontend-ci:${revision}-${run_key}" ]] \
     || die "cleanup image identity invalid"
@@ -309,6 +324,12 @@ if [[ "${1:-}" == "--cleanup" ]]; then
     export DOCKER_CONFIG="$run_dir/docker-config"
     registry_session_started=true
   fi
+  if [[ ! -e "$run_dir/docker-config" ]]; then
+    mkdir -m 700 "$run_dir/docker-config"
+  fi
+  [[ -d "$run_dir/docker-config" && ! -L "$run_dir/docker-config" ]] \
+    || die "Docker config evidence invalid"
+  export DOCKER_CONFIG="$run_dir/docker-config"
   docker_started=true
   if ! cleanup_resources false; then
     failure_status="$cleanup_failure_status"
@@ -322,6 +343,10 @@ fi
 output_file="${GITHUB_OUTPUT:-}"
 local_image="${1:-}"
 assert_runner_paths "$runner_temp" "$output_file"
+[[ "$registry" == "$expected_registry" && "$repository" == "$expected_repository" ]] \
+  || die "GitLab registry identity invalid"
+[[ "$registry_username" =~ ^[A-Za-z0-9@._+-]{1,128}$ && -n "$registry_password" ]] \
+  || die "GitLab registry credentials missing"
 [[ "$local_image" == "astock-frontend-ci:${revision}-${run_key}" ]] \
   || die "local image identity invalid"
 [[ ! -e "$run_dir" ]] || die "run directory already exists"
@@ -338,11 +363,6 @@ mkdir -m 700 "$run_dir/docker-config"
   && "$(stat_mode "$run_dir/docker-config")" == 700 ]] \
   || die "Docker config ownership invalid"
 export DOCKER_CONFIG="$run_dir/docker-config"
-
-acr_username="${ASTOCK_ACR_PUSH_USERNAME:-}"
-acr_password="${ASTOCK_ACR_PUSH_PASSWORD:-}"
-[[ -n "$acr_username" && -n "$acr_password" ]] || die "ACR credentials missing"
-unset ASTOCK_ACR_PUSH_USERNAME ASTOCK_ACR_PUSH_PASSWORD
 
 source_url="${source_base}/${revision}"
 docker_started=true
@@ -366,12 +386,12 @@ discard_docker_capture
 printf 'active\n' >"$run_dir/registry-session"
 chmod 600 "$run_dir/registry-session"
 registry_session_started=true
-if capture_docker_input registry-login "$acr_password" login "$registry" \
-  --username "$acr_username" --password-stdin; then
-  unset acr_password acr_username
+if capture_docker_input registry-login "$registry_password" login "$registry" \
+  --username "$registry_username" --password-stdin; then
+  unset registry_password registry_username
   discard_docker_capture
 else
-  unset acr_password acr_username
+  unset registry_password registry_username
   docker_fail "REGISTRY_LOGIN_FAILED"
 fi
 
