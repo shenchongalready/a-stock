@@ -141,10 +141,10 @@ owned_refs=()
 cleanup() {
   local ref
   for ref in "${owned_refs[@]}"; do
-    docker image rm "$ref" >/dev/null 2>&1 || true
+    docker image rm "$ref" >/dev/null || true
   done
   if [[ -n "${docker_config:-}" && -d "$docker_config" ]]; then
-    DOCKER_CONFIG="$docker_config" docker logout "$registry" >/dev/null 2>&1 || true
+    DOCKER_CONFIG="$docker_config" docker logout "$registry" >/dev/null || true
     rm -rf -- "$docker_config"
   fi
 }
@@ -152,7 +152,7 @@ trap cleanup EXIT
 
 if ! printf '%s' "$registry_password" |
   DOCKER_CONFIG="$docker_config" docker login "$registry" \
-    --username "$registry_username" --password-stdin >/dev/null 2>&1; then
+    --username "$registry_username" --password-stdin >/dev/null; then
   echo "GitLab registry login failed" >&2
   exit 6
 fi
@@ -169,7 +169,7 @@ pull_with_bounded_retry() {
     fi
     if DOCKER_CONFIG="$docker_config" docker pull \
       --quiet --platform "linux/$expected_architecture" "$reference" \
-      >/dev/null 2>&1; then
+      >/dev/null; then
       return 0
     fi
   done
@@ -195,14 +195,16 @@ rm -f "$manifest_probe_error"
 if [[ "$remote_exists" != "true" ]]; then
   docker tag "$local_image" "$release_ref"
   owned_refs+=("$release_ref")
+  printf 'backend_push_target=%s\n' "$release_ref"
+  printf 'backend_ci_registry_image=%s\n' "$repository"
   if ! DOCKER_CONFIG="$docker_config" docker push --quiet "$release_ref" \
-    >/dev/null 2>&1; then
+    >/dev/null; then
     echo "backend image push failed" >&2
     exit 6
   fi
 fi
 
-docker image rm "$release_ref" >/dev/null 2>&1 || true
+docker image rm "$release_ref" >/dev/null || true
 if ! pull_with_bounded_retry "$release_ref"; then
   echo "backend canonical release tag pull failed" >&2
   exit 6
@@ -213,7 +215,7 @@ repo_digest="$(repo_digest_for "$release_ref")" || {
   exit 4
 }
 
-docker image rm "$release_ref" >/dev/null 2>&1 || true
+docker image rm "$release_ref" >/dev/null || true
 if ! pull_with_bounded_retry "$repo_digest"; then
   echo "backend digest re-pull failed" >&2
   exit 6

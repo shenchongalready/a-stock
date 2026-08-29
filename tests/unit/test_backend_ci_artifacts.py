@@ -988,6 +988,7 @@ def test_scripts_pin_backend_registry_platform_and_offline_inputs() -> None:
     assert 'registry_password="${CI_REGISTRY_PASSWORD:-}"' in publish
     assert "--password-stdin" in publish
     assert "DOCKER_CONFIG" in publish
+    assert ">/dev/null 2>&1" not in publish
     credential_capture = publish.index(
         'registry_password="${CI_REGISTRY_PASSWORD:-}"'
     )
@@ -1042,6 +1043,9 @@ if args[:2] == ["manifest", "inspect"]:
     if os.environ.get("FAKE_REMOTE_EXISTS") == "1":
         raise SystemExit(0)
     print("manifest unknown", file=sys.stderr)
+    raise SystemExit(1)
+if args and args[0] == "push" and os.environ.get("FAKE_PUSH_ERROR"):
+    print(os.environ["FAKE_PUSH_ERROR"], file=sys.stderr)
     raise SystemExit(1)
 if args and args[0] == "login":
     if not sys.stdin.read():
@@ -1172,9 +1176,37 @@ def test_publish_is_immutable_and_existing_identity_is_idempotent(
     assert sum(line.startswith("push ") for line in commands) == push_count
     assert sum(line.startswith("login ") for line in commands) == 1
     assert "--password-stdin" in next(line for line in commands if line.startswith("login "))
+    if push_count:
+        assert f"backend_push_target={REPOSITORY}:{SHA}" in completed.stdout
+        assert f"backend_ci_registry_image={REPOSITORY}" in completed.stdout
     assert json.loads(manifest.read_text(encoding="utf-8"))["image"] == (
         f"{REPOSITORY}@sha256:{DIGEST}"
     )
+
+
+def test_publish_preserves_docker_push_stderr(tmp_path: Path) -> None:
+    env, _ = _publish_env(tmp_path)
+    env["FAKE_PUSH_ERROR"] = "registry-upload-diagnostic"
+    manifest_root = _manifest_root(tmp_path)
+    manifest = manifest_root / "manifest.json"
+
+    completed = _run(
+        PUBLISH,
+        SHA,
+        "push",
+        "refs/heads/master",
+        manifest_root,
+        manifest,
+        env=env,
+        input_text="secret",
+    )
+
+    assert completed.returncode == 6
+    assert f"backend_push_target={REPOSITORY}:{SHA}" in completed.stdout
+    assert f"backend_ci_registry_image={REPOSITORY}" in completed.stdout
+    assert "registry-upload-diagnostic" in completed.stderr
+    assert "backend image push failed" in completed.stderr
+    assert "secret" not in (completed.stdout + completed.stderr)
 
 
 def test_publish_existing_conflict_fails_without_push_or_manifest(
