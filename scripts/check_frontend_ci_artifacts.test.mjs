@@ -1387,6 +1387,10 @@ exit 99
     GITHUB_SHA: SHA,
     GITHUB_OUTPUT: path.join(trustedAlias, "act/workflow/output"),
     RUNNER_TEMP: runnerTemp,
+    CI_REGISTRY: "invalid.registry.example",
+    CI_REGISTRY_IMAGE: "invalid.registry.example/a-stock/a-stock-frontend",
+    CI_REGISTRY_USER: "gitlab-ci-token",
+    CI_REGISTRY_PASSWORD: ["credential", "marker"].join("-"),
   };
   const accepted = run("bash", [
     script,
