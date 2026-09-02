@@ -109,6 +109,19 @@ def specific_returns_between(*, start_date: date, end_date: date, ts_codes: list
     )
 
 
+def specific_return_codes_between(*, start_date: date, end_date: date) -> list[str]:
+    rows = fetch_all(
+        """
+        SELECT DISTINCT ts_code
+        FROM specific_returns
+        WHERE trade_date BETWEEN :start_date AND :end_date
+        ORDER BY ts_code
+        """,
+        {"start_date": start_date, "end_date": end_date},
+    )
+    return [str(row["ts_code"]).upper() for row in rows if row.get("ts_code")]
+
+
 
 def upsert_specific_risk(trade_date: date, specific_risk_result: dict[str, Any]) -> int:
     payload = [

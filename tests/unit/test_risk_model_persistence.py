@@ -303,56 +303,38 @@ def test_rm5_factor_returns_use_persisted_t_minus_1_exposures(monkeypatch: pytes
     assert captured["result"]["factor_returns"]["styles"]["size"] == pytest.approx(0.04, abs=1e-12)
 
 
-def test_c2_daily_unit_uses_bulk_context(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_c2_daily_unit_uses_staged_bounded_context(monkeypatch: pytest.MonkeyPatch) -> None:
     trade_date = date(2026, 6, 16)
     calls: list[tuple[str, object]] = []
 
-    monkeypatch.setattr(rms_compute, "preload_bulk_estimation_panel_store", lambda **kwargs: calls.append(("preload", kwargs)) or {"store": True})
-    monkeypatch.setattr(
-        rms_compute,
-        "_bulk_persist_style_exposures",
-        lambda store, dates, **kwargs: calls.append(("exposures", (store, tuple(dates), kwargs))) or {
-            trade_date: {"ok": True, "rows": 5, "rows_written": 7}
-        },
-    )
-
-    class FakeBatchContext:
-        @classmethod
-        def load(cls, first_date, last_date):
-            calls.append(("context_load", (first_date, last_date)))
-            return cls()
-
-        def persist_factor_returns(self, day):
-            calls.append(("returns", day))
-            return {"rows_written": 3, "specific_returns_written": 4, "specific_returns": [{"ts_code": "000001.SZ"}]}
-
-        def specific_returns_result(self, day):
-            calls.append(("full_specific", day))
-            return [{"ts_code": "000001.SZ", "specific_return": 0.01}]
-
-        def factor_history(self, day):
-            return [{"trade_date": day, "factor": "country", "ret": 0.01}]
-
-        def specific_history(self, day):
-            return [{"trade_date": date(2026, 6, 15), "ts_code": "000001.SZ", "specific_return": 0.01}]
-
-        def update_specific_rows(self, day, rows):
-            calls.append(("update_specific", (day, len(rows))))
-
-    def fake_risk(day, *, factor_history, specific_history, current_specific_returns):
-        calls.append(("risk", (day, len(factor_history), len(specific_history), len(current_specific_returns))))
-        return {"covariance_written": 2, "specific_written": 6}
-
-    def fail_legacy(*args, **kwargs):
-        raise AssertionError("legacy per-day path should not be called")
-
     ok_units: list[tuple[int, int, int, dict[str, object] | None]] = []
 
-    monkeypatch.setattr(rms_compute, "_BulkRiskBatchContext", FakeBatchContext)
-    monkeypatch.setattr(rms_compute, "_persist_risk_forecast_from_history", fake_risk)
-    monkeypatch.setattr(rms_persist, "persist_style_exposures", fail_legacy)
-    monkeypatch.setattr(rms_compute, "persist_factor_returns", fail_legacy)
-    monkeypatch.setattr(rms_persist, "persist_risk_forecast", fail_legacy)
+    monkeypatch.setattr(rms_compute, "_cached_bulk_exposure_results", lambda dates: {})
+    monkeypatch.setattr(
+        rms_compute,
+        "assemble_daily_style_exposures_chunked",
+        lambda day, **kwargs: calls.append(("exposure_assemble", day)) or {"rows": [{"ts_code": "000001.SZ"}]},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "_persist_bulk_exposure_panel",
+        lambda day, panel: calls.append(("exposure_persist", day)) or {"ok": True, "rows": 5, "rows_written": 7},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "persist_factor_returns",
+        lambda day: calls.append(("returns", day)) or {"rows_written": 3, "specific_returns_written": 4},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "persist_factor_covariance_forecast",
+        lambda day: calls.append(("covariance", day)) or {"covariance_written": 2},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "persist_specific_risk_chunked",
+        lambda day, **kwargs: calls.append(("specific", day)) or {"specific_written": 6, "chunks": 1},
+    )
     monkeypatch.setattr(
         rms_compute,
         "mark_unit_ok",
@@ -361,18 +343,25 @@ def test_c2_daily_unit_uses_bulk_context(monkeypatch: pytest.MonkeyPatch) -> Non
 
     result = risk_model_service._process_daily_unit({"id": 99, "window_start": trade_date})
 
-    assert result == {"unit_id": 99, "trade_date": "2026-06-16", "ok": True, "rows_written": 22}
+    assert result["unit_id"] == 99
+    assert result["trade_date"] == "2026-06-16"
+    assert result["ok"] is True
+    assert result["rows_written"] == 22
+    assert result["checkpoint"]["completed_stages"] == [
+        "exposures",
+        "factor_returns",
+        "factor_covariance",
+        "specific_risk",
+    ]
     assert calls == [
-        ("preload", {"start_date": trade_date, "end_date": trade_date}),
-        ("exposures", ({"store": True}, (trade_date,), {"workers": 1})),
-        ("context_load", (trade_date, trade_date)),
+        ("exposure_assemble", trade_date),
+        ("exposure_persist", trade_date),
         ("returns", trade_date),
-        ("full_specific", trade_date),
-        ("risk", (trade_date, 1, 1, 1)),
-        ("update_specific", (trade_date, 1)),
+        ("covariance", trade_date),
+        ("specific", trade_date),
     ]
     assert ok_units[0][1:3] == (5, 22)
-    assert ok_units[0][3]["bulk_context"] is True
+    assert ok_units[0][3]["risk_model_checkpoint"]["status"] == "completed"
 
 
 def test_rp3_bulk_backfill_preloads_once_and_processes_dates_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -559,6 +548,11 @@ def test_risk_model_daily_terminal_counts_are_scoped_to_target(
         return []
 
     monkeypatch.setattr(rms_compute, "_claim_risk_model_daily_units", claim_target)
+    monkeypatch.setattr(
+        risk_model_repository,
+        "reclaim_expired_risk_model_daily_orphans",
+        lambda **kwargs: [],
+    )
 
     def target_counts(target_dates):
         seen["counts"] = target_dates

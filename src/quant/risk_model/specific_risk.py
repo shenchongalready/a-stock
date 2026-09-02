@@ -19,21 +19,66 @@ def specific_risk(
     shrinkage_weight: float = cfg.RISK_MODEL_CNE5_SPECIFIC_RISK_SHRINKAGE_WEIGHT,
 ) -> dict[str, Any]:
     """Estimate idiosyncratic variance with Bayesian structural shrinkage."""
+    raw = specific_risk_raw_statistics(
+        specific_returns,
+        halflife=halflife,
+        min_observations=min_observations,
+    )
+    return specific_risk_from_raw_statistics(
+        raw,
+        halflife=halflife,
+        min_observations=min_observations,
+        shrinkage_weight=shrinkage_weight,
+    )
+
+
+def specific_risk_raw_statistics(
+    specific_returns: list[dict[str, Any]],
+    *,
+    halflife: int = cfg.RISK_MODEL_CNE5_SPECIFIC_RISK_HALFLIFE_DAYS,
+    min_observations: int = cfg.RISK_MODEL_CNE5_SPECIFIC_RISK_MIN_OBSERVATIONS,
+) -> list[dict[str, Any]]:
+    """Reduce one stock chunk to the small sufficient statistics for shrinkage."""
+
     grouped = _specific_return_groups(specific_returns)
-    raw: dict[str, dict[str, Any]] = {}
-    by_industry: dict[str, list[float]] = defaultdict(list)
-    for code, rows in grouped.items():
+    raw: list[dict[str, Any]] = []
+    for code in sorted(grouped):
+        rows = grouped[code]
         values = [row["specific_return"] for row in rows]
-        variance = ewma_variance(values, int(halflife)) if len(values) >= int(min_observations) else None
-        industry = _latest_value(rows, "industry_code") or "UNKNOWN"
-        raw[code] = {
-            "ts_code": code,
-            "industry_code": industry,
-            "observations": len(values),
-            "raw_variance": variance,
-        }
+        raw.append(
+            {
+                "ts_code": code,
+                "industry_code": _latest_value(rows, "industry_code") or "UNKNOWN",
+                "observations": len(values),
+                "raw_variance": (
+                    ewma_variance(values, int(halflife))
+                    if len(values) >= int(min_observations)
+                    else None
+                ),
+            }
+        )
+    return raw
+
+
+def specific_risk_from_raw_statistics(
+    raw_statistics: list[dict[str, Any]],
+    *,
+    halflife: int = cfg.RISK_MODEL_CNE5_SPECIFIC_RISK_HALFLIFE_DAYS,
+    min_observations: int = cfg.RISK_MODEL_CNE5_SPECIFIC_RISK_MIN_OBSERVATIONS,
+    shrinkage_weight: float = cfg.RISK_MODEL_CNE5_SPECIFIC_RISK_SHRINKAGE_WEIGHT,
+) -> dict[str, Any]:
+    """Apply the all-market/industry shrinkage pass to chunked statistics."""
+
+    raw = {
+        str(item.get("ts_code") or "").upper(): dict(item)
+        for item in raw_statistics
+        if item.get("ts_code")
+    }
+    by_industry: dict[str, list[float]] = defaultdict(list)
+    for item in raw.values():
+        variance = item.get("raw_variance")
         if variance is not None:
-            by_industry[industry].append(variance)
+            by_industry[str(item.get("industry_code") or "UNKNOWN")].append(float(variance))
 
     industry_mean = {industry: float(sum(values) / len(values)) for industry, values in by_industry.items() if values}
     market_values = [value for values in by_industry.values() for value in values]

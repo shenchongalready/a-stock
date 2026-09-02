@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from src.config import risk_model_config as risk_cfg
 from src.infrastructure.postgres import dispose_engine
 from src.quant.factor_evaluation import evaluate_factor_panel
 from src.quant.risk_model.exposures import STYLE_FACTORS, build_style_exposures
@@ -20,8 +21,14 @@ from src.repositories import pit_data_repository, risk_model_repository
 from src.services.data_sync.data_sync_unit_service import (
     heartbeat_units,
     mark_unit_failed,
+    mark_unit_failed_fenced,
     mark_unit_ok,
+    mark_unit_ok_fenced,
     prepare_sync_units,
+)
+from src.services.factor.risk_model_service_parts.memory import (
+    RiskModelMemoryLimitExceeded,
+    RiskModelUnitCheckpoint,
 )
 from src.services.factor.risk_model_vra_service import apply_vra_to_factor_covariance_result
 
@@ -99,6 +106,14 @@ def run_risk_model_daily_backfill(
 ) -> dict[str, Any]:
     prepared = prepare_risk_model_daily_units(start_date=start_date, end_date=end_date, task_run_id=task_run_id)
     target_dates = _prepared_target_dates(prepared)
+    orphan_reclaimed: list[dict[str, Any]] = []
+    if task_run_id is not None:
+        orphan_reclaimed = risk_model_repository.reclaim_expired_risk_model_daily_orphans(
+            group_key=RISK_MODEL_DAILY_GROUP,
+            target_dates=target_dates,
+            task_run_id=int(task_run_id),
+            stale_minutes=risk_cfg.RISK_MODEL_DAILY_ORPHAN_STALE_MINUTES,
+        )
     claimed = _claim_risk_model_daily_units(
         target_dates=target_dates,
         limit=max(1, int(max_units)),
@@ -111,13 +126,14 @@ def run_risk_model_daily_backfill(
             break
         if progress_callback:
             progress_callback(idx - 1, total, f"risk model daily {unit.get('window_start')}")
-        results.append(_process_daily_unit(unit))
+        results.append(_process_daily_unit(unit, cancel_check=cancel_check))
     if progress_callback:
         progress_callback(len(results), total, "risk model daily backfill completed")
     return {
         "prepared": prepared,
         "claimed": len(claimed),
         "processed": len(results),
+        "orphan_reclaimed": len(orphan_reclaimed),
         "ok": sum(1 for item in results if item.get("ok")),
         "failed": sum(1 for item in results if not item.get("ok")),
         "unit_counts": _target_unit_status_counts(target_dates),
@@ -531,43 +547,135 @@ def _is_insufficient_covariance_error(exc: ValueError) -> bool:
 
 
 
-def _process_daily_unit(unit: dict[str, Any]) -> dict[str, Any]:
+def _process_daily_unit(
+    unit: dict[str, Any],
+    *,
+    cancel_check: Any | None = None,
+) -> dict[str, Any]:
     unit_id = int(unit["id"])
     trade_date = pit_data_repository.date_value(unit.get("window_start"))
     if trade_date is None:
         mark_unit_failed(unit_id, error_code="INVALID_DATE", error_summary="missing trade_date")
         return {"unit_id": unit_id, "ok": False, "error": "missing trade_date"}
+    checkpoint = RiskModelUnitCheckpoint(unit, trade_date)
     try:
-        store = preload_bulk_estimation_panel_store(start_date=trade_date, end_date=trade_date)
-        exposure_results = _bulk_persist_style_exposures(store, [trade_date], workers=1)
-        exposures = exposure_results.get(trade_date) or {"ok": False, "error": "missing exposure result"}
-        if not exposures.get("ok"):
-            raise RuntimeError(str(exposures.get("error") or "missing exposure result"))
-        batch_context = _BulkRiskBatchContext.load(trade_date, trade_date)
-        returns = batch_context.persist_factor_returns(trade_date)
-        current_specific_returns = returns.get("specific_returns") or []
-        history_specific_returns = batch_context.specific_returns_result(trade_date)
-        risk = _persist_risk_forecast_from_history(
-            trade_date,
-            factor_history=batch_context.factor_history(trade_date),
-            specific_history=batch_context.specific_history(trade_date),
-            current_specific_returns=current_specific_returns,
-        )
-        batch_context.update_specific_rows(trade_date, history_specific_returns)
-        rows_written = int(exposures.get("rows_written") or 0) + int(returns.get("rows_written") or 0)
+        if cancel_check and cancel_check():
+            raise RuntimeError("risk model daily backfill cancelled")
+
+        if "exposures" not in checkpoint.completed_stages:
+            checkpoint.stage_start("exposures")
+            cached = _cached_bulk_exposure_results([trade_date]).get(trade_date)
+            if cached is not None:
+                exposures = cached
+            else:
+                panel = assemble_daily_style_exposures_chunked(
+                    trade_date,
+                    chunk_size=risk_cfg.RISK_MODEL_DAILY_EXPOSURE_CHUNK_SIZE,
+                    progress_callback=lambda done, total: checkpoint.stage_chunk(
+                        "exposures",
+                        completed=done,
+                        total=total,
+                    ),
+                )
+                exposures = _persist_bulk_exposure_panel(trade_date, panel)
+                del panel
+            checkpoint.stage_complete("exposures", exposures)
+
+        if "factor_returns" not in checkpoint.completed_stages:
+            checkpoint.stage_start("factor_returns")
+            returns = persist_factor_returns(trade_date)
+            checkpoint.stage_complete("factor_returns", returns)
+            del returns
+
+        if "factor_covariance" not in checkpoint.completed_stages:
+            checkpoint.stage_start("factor_covariance")
+            covariance = persist_factor_covariance_forecast(trade_date)
+            checkpoint.stage_complete("factor_covariance", covariance)
+            del covariance
+
+        if "specific_risk" not in checkpoint.completed_stages:
+            checkpoint.stage_start("specific_risk")
+            specific = persist_specific_risk_chunked(
+                trade_date,
+                chunk_size=risk_cfg.RISK_MODEL_DAILY_SPECIFIC_RISK_CHUNK_SIZE,
+                progress_callback=lambda done, total: checkpoint.stage_chunk(
+                    "specific_risk",
+                    completed=done,
+                    total=total,
+                ),
+            )
+            checkpoint.stage_complete("specific_risk", specific)
+            del specific
+
+        artifacts = checkpoint.checkpoint.get("artifacts") or {}
+        exposures = artifacts.get("exposures") or {}
+        returns = artifacts.get("factor_returns") or {}
+        covariance = artifacts.get("factor_covariance") or {}
+        specific = artifacts.get("specific_risk") or {}
+        rows_written = int(exposures.get("rows_written") or 0)
+        rows_written += int(returns.get("rows_written") or 0)
         rows_written += int(returns.get("specific_returns_written") or 0)
-        rows_written += int(risk.get("covariance_written") or 0) + int(risk.get("specific_written") or 0)
-        metadata = {"trade_date": trade_date.isoformat(), "exposures": exposures, "factor_returns": returns, "risk": risk, "bulk_context": True}
-        mark_unit_ok(unit_id, rows_fetched=int(exposures.get("rows") or 0), rows_written=rows_written, metadata=metadata)
-        return {"unit_id": unit_id, "trade_date": trade_date.isoformat(), "ok": True, "rows_written": rows_written}
+        rows_written += int(covariance.get("covariance_written") or 0)
+        rows_written += int(specific.get("specific_written") or 0)
+        metadata = checkpoint.terminal_metadata(status="completed")
+        metadata["trade_date"] = trade_date.isoformat()
+        task_run_id = unit.get("task_run_id")
+        if task_run_id is None:
+            mark_unit_ok(
+                unit_id,
+                rows_fetched=int(exposures.get("rows") or 0),
+                rows_written=rows_written,
+                metadata=metadata,
+            )
+        else:
+            mark_unit_ok_fenced(
+                unit_id,
+                task_run_id=int(task_run_id),
+                attempt_count=int(unit.get("attempt_count") or 0),
+                rows_fetched=int(exposures.get("rows") or 0),
+                rows_written=rows_written,
+                metadata=metadata,
+            )
+        return {
+            "unit_id": unit_id,
+            "trade_date": trade_date.isoformat(),
+            "ok": True,
+            "rows_written": rows_written,
+            "checkpoint": checkpoint.checkpoint,
+        }
     except Exception as exc:  # noqa: BLE001 - checkpoint unit records failure and continues
-        mark_unit_failed(
-            unit_id,
-            error_code=exc.__class__.__name__[:80],
-            error_summary=str(exc)[:1000],
-            metadata={"trade_date": trade_date.isoformat()},
+        error_code = (
+            "RISK_MODEL_MEMORY_SOFT_LIMIT"
+            if isinstance(exc, RiskModelMemoryLimitExceeded)
+            else exc.__class__.__name__[:80]
         )
-        return {"unit_id": unit_id, "trade_date": trade_date.isoformat(), "ok": False, "error": str(exc)[:300]}
+        metadata = checkpoint.terminal_metadata(status="aborted", reason=str(exc))
+        metadata["trade_date"] = trade_date.isoformat()
+        task_run_id = unit.get("task_run_id")
+        if task_run_id is None:
+            mark_unit_failed(
+                unit_id,
+                error_code=error_code,
+                error_summary=str(exc)[:1000],
+                metadata=metadata,
+            )
+        else:
+            mark_unit_failed_fenced(
+                unit_id,
+                task_run_id=int(task_run_id),
+                attempt_count=int(unit.get("attempt_count") or 0),
+                error_code=error_code,
+                error_summary=str(exc)[:1000],
+                metadata=metadata,
+            )
+        return {
+            "unit_id": unit_id,
+            "trade_date": trade_date.isoformat(),
+            "ok": False,
+            "error": str(exc)[:300],
+            "error_code": error_code,
+            "checkpoint": checkpoint.checkpoint,
+        }
 
 
 
@@ -615,9 +723,14 @@ from src.services.factor.risk_model_service_parts.persist import (  # noqa: E402
     _bulk_persist_style_exposures,
     _persist_risk_forecast_from_history,
     persist_factor_returns,
+    persist_factor_covariance_forecast,
+    persist_specific_risk_chunked,
     _specific_returns_from_persisted,
+    _cached_bulk_exposure_results,
+    _persist_bulk_exposure_panel,
 )
 from src.services.factor.risk_model_service_parts.bulk import (  # noqa: E402
     _BulkRiskBatchContext,
+    assemble_daily_style_exposures_chunked,
     preload_bulk_estimation_panel_store,
 )

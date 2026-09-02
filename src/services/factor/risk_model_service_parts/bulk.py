@@ -5,7 +5,7 @@ import multiprocessing
 import time
 from bisect import bisect_left, bisect_right, insort
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -67,6 +67,35 @@ def assemble_bulk_estimation_panel(
 
 def assemble_bulk_style_exposures(store: risk_model_repository.BulkEstimationPanelStore, as_of: date | str) -> dict[str, Any]:
     return build_style_exposures(assemble_bulk_estimation_panel(store, as_of, include_return_histories=False))
+
+
+def assemble_daily_style_exposures_chunked(
+    as_of: date | str,
+    *,
+    chunk_size: int,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> dict[str, Any]:
+    """Assemble one complete cross-section with bounded history-array chunks."""
+
+    as_of_date = _date_or_raise(as_of, "as_of")
+    rows = risk_model_repository.load_estimation_panel_rows_with_chunked_descriptors(
+        as_of_date,
+        chunk_size=max(int(chunk_size), 1),
+        progress_callback=progress_callback,
+    )
+    ts_codes = [str(row.get("ts_code") or "").upper() for row in rows if row.get("ts_code")]
+    industries = risk_model_repository.industries_as_of(ts_codes, as_of_date, level=1)
+    benchmarks = risk_model_repository.benchmark_memberships_as_of(
+        as_of_date,
+        index_codes=risk_model_repository.DEFAULT_BENCHMARK_INDEXES,
+    )
+    panel = assemble_estimation_panel_from_rows(
+        rows,
+        as_of=as_of_date,
+        industries=industries,
+        benchmark_memberships=benchmarks,
+    )
+    return build_style_exposures(panel)
 
 
 
@@ -385,6 +414,7 @@ __all__ = [
     "preload_bulk_estimation_panel_store",
     "assemble_bulk_estimation_panel",
     "assemble_bulk_style_exposures",
+    "assemble_daily_style_exposures_chunked",
     "_RiskHistoryCache",
     "_BulkRiskBatchContext",
 ]

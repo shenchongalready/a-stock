@@ -66,6 +66,23 @@ RISK_MODEL_CNE5_SPECIFIC_RISK_SHRINKAGE_WEIGHT = env_float("RISK_MODEL_CNE5_SPEC
 if not 0 <= RISK_MODEL_CNE5_SPECIFIC_RISK_SHRINKAGE_WEIGHT <= 1:
     raise ValueError("RISK_MODEL_CNE5_SPECIFIC_RISK_SHRINKAGE_WEIGHT must be between 0 and 1")
 
+# Daily risk-model worker resource envelope.  The production backfill worker is
+# capped at 3 GiB; the default soft stop therefore fires at 80% (2.4 GiB) and
+# leaves room for the worker parent, DB driver buffers and allocator lag.  The
+# 512 MiB floor covers the non-splittable cross-sectional regression/covariance
+# stage plus the Python worker baseline.  It is evidence for capacity planning,
+# not permission to increase the container hard limit.
+RISK_MODEL_DAILY_MEMORY_HARD_LIMIT_MB = env_int("RISK_MODEL_DAILY_MEMORY_HARD_LIMIT_MB", 3072)
+RISK_MODEL_DAILY_MEMORY_SOFT_LIMIT_RATIO = env_float("RISK_MODEL_DAILY_MEMORY_SOFT_LIMIT_RATIO", 0.80)
+RISK_MODEL_DAILY_MEMORY_FLOOR_MB = env_int("RISK_MODEL_DAILY_MEMORY_FLOOR_MB", 512)
+RISK_MODEL_DAILY_EXPOSURE_CHUNK_SIZE = env_int("RISK_MODEL_DAILY_EXPOSURE_CHUNK_SIZE", 250)
+RISK_MODEL_DAILY_SPECIFIC_RISK_CHUNK_SIZE = env_int("RISK_MODEL_DAILY_SPECIFIC_RISK_CHUNK_SIZE", 500)
+RISK_MODEL_DAILY_ORPHAN_STALE_MINUTES = env_int("RISK_MODEL_DAILY_ORPHAN_STALE_MINUTES", 30)
+if not 0 < RISK_MODEL_DAILY_MEMORY_SOFT_LIMIT_RATIO < 1:
+    raise ValueError("RISK_MODEL_DAILY_MEMORY_SOFT_LIMIT_RATIO must be between 0 and 1")
+if RISK_MODEL_DAILY_MEMORY_FLOOR_MB >= RISK_MODEL_DAILY_MEMORY_HARD_LIMIT_MB:
+    raise ValueError("RISK_MODEL_DAILY_MEMORY_FLOOR_MB must be below the hard limit")
+
 # RM-002-C VRA diagnostic default. Barra-style volatility regime adjustment
 # commonly uses a short 42d half-life; VRA-1 only measures shadow lambda and
 # never mutates the base EWMA/Newey-West/PSD covariance estimate.

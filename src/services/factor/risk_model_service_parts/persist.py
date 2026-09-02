@@ -6,7 +6,7 @@ import time
 from bisect import bisect_left, bisect_right, insort
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -16,6 +16,10 @@ from src.quant.risk_model.exposures import STYLE_FACTORS, build_style_exposures
 from src.quant.risk_model.panel import assemble_estimation_panel_from_rows
 from src.quant.risk_model.regression import align_lagged_exposure_returns, cross_section_factor_returns
 from src.quant.risk_model.risk import factor_covariance, specific_risk
+from src.quant.risk_model.specific_risk import (
+    specific_risk_from_raw_statistics,
+    specific_risk_raw_statistics,
+)
 from src.quant.risk_model.validation import style_exposure_orthogonality_report
 from src.repositories import pit_data_repository, risk_model_repository
 from src.services.data_sync.data_sync_unit_service import (
@@ -101,7 +105,30 @@ def persist_factor_returns(return_as_of: date | str) -> dict[str, Any]:
 
 def persist_risk_forecast(as_of: date | str, *, current_specific_returns: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     as_of_date = _date_or_raise(as_of, "as_of")
-    factor_history = risk_model_repository.factor_returns_history(as_of_date, lookback_days=RISK_MODEL_FACTOR_RETURN_HISTORY_DAYS)
+    covariance = persist_factor_covariance_forecast(as_of_date)
+    specific_history = risk_model_repository.specific_returns_between(
+        start_date=as_of_date - timedelta(days=RISK_MODEL_SPECIFIC_RETURN_HISTORY_DAYS) + timedelta(days=1),
+        end_date=as_of_date - timedelta(days=1),
+    )
+    if current_specific_returns:
+        for row in current_specific_returns:
+            specific_history.append({**row, "trade_date": as_of_date.isoformat()})
+    specific_result = specific_risk(specific_history)
+    specific_written = risk_model_repository.upsert_specific_risk(as_of_date, specific_result)
+    return {
+        **covariance,
+        "specific_history_rows": len(specific_history),
+        "specific_written": specific_written,
+        "specific_diagnostics": specific_result.get("diagnostics"),
+    }
+
+
+def persist_factor_covariance_forecast(as_of: date | str) -> dict[str, Any]:
+    as_of_date = _date_or_raise(as_of, "as_of")
+    factor_history = risk_model_repository.factor_returns_history(
+        as_of_date,
+        lookback_days=RISK_MODEL_FACTOR_RETURN_HISTORY_DAYS,
+    )
     covariance_written = 0
     covariance_result: dict[str, Any] | None = None
     factor_history_dates = {str(row.get("trade_date")) for row in factor_history if row.get("trade_date") is not None}
@@ -115,23 +142,53 @@ def persist_risk_forecast(as_of: date | str, *, current_specific_returns: list[d
         else:
             covariance_result = apply_vra_to_factor_covariance_result(as_of_date, covariance_result, factor_history)
             covariance_written = risk_model_repository.upsert_factor_covariance(as_of_date, covariance_result)
-    specific_history = risk_model_repository.specific_returns_between(
-        start_date=as_of_date - timedelta(days=RISK_MODEL_SPECIFIC_RETURN_HISTORY_DAYS) + timedelta(days=1),
-        end_date=as_of_date - timedelta(days=1),
-    )
-    if current_specific_returns:
-        for row in current_specific_returns:
-            specific_history.append({**row, "trade_date": as_of_date.isoformat()})
-    specific_result = specific_risk(specific_history)
-    specific_written = risk_model_repository.upsert_specific_risk(as_of_date, specific_result)
     return {
         "as_of": as_of_date.isoformat(),
         "factor_history_rows": len(factor_history),
         "covariance_written": covariance_written,
         "covariance_factor_count": (covariance_result or {}).get("diagnostics", {}).get("factor_count"),
-        "specific_history_rows": len(specific_history),
+    }
+
+
+def persist_specific_risk_chunked(
+    as_of: date | str,
+    *,
+    chunk_size: int,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> dict[str, Any]:
+    """Compute the global shrinkage result with bounded per-code histories."""
+
+    as_of_date = _date_or_raise(as_of, "as_of")
+    start_date = as_of_date - timedelta(days=RISK_MODEL_SPECIFIC_RETURN_HISTORY_DAYS) + timedelta(days=1)
+    codes = risk_model_repository.specific_return_codes_between(
+        start_date=start_date,
+        end_date=as_of_date,
+    )
+    bounded_chunk = max(int(chunk_size), 1)
+    raw_statistics: list[dict[str, Any]] = []
+    history_rows = 0
+    chunks = 0
+    for start in range(0, len(codes), bounded_chunk):
+        chunk_codes = codes[start : start + bounded_chunk]
+        rows = risk_model_repository.specific_returns_between(
+            start_date=start_date,
+            end_date=as_of_date,
+            ts_codes=chunk_codes,
+        )
+        history_rows += len(rows)
+        raw_statistics.extend(specific_risk_raw_statistics(rows))
+        chunks += 1
+        if progress_callback is not None:
+            progress_callback(min(start + len(chunk_codes), len(codes)), len(codes))
+    result = specific_risk_from_raw_statistics(raw_statistics)
+    specific_written = risk_model_repository.upsert_specific_risk(as_of_date, result)
+    return {
+        "as_of": as_of_date.isoformat(),
+        "specific_history_rows": history_rows,
         "specific_written": specific_written,
-        "specific_diagnostics": specific_result.get("diagnostics"),
+        "specific_diagnostics": result.get("diagnostics"),
+        "chunks": chunks,
+        "chunk_size": bounded_chunk,
     }
 
 
@@ -398,6 +455,8 @@ __all__ = [
     "persist_style_exposures",
     "persist_factor_returns",
     "persist_risk_forecast",
+    "persist_factor_covariance_forecast",
+    "persist_specific_risk_chunked",
     "_bulk_persist_style_exposures",
     "_build_bulk_style_exposure_in_child",
     "_cached_bulk_exposure_results",

@@ -193,6 +193,10 @@ class StaleUnitRecoveryError(RuntimeError):
     """Raised when an exact stale-unit recovery set is not safe to apply."""
 
 
+class UnitOwnershipLostError(RuntimeError):
+    """Raised when a stale unit owner attempts to checkpoint or finalize."""
+
+
 def mark_running_units_stale(
     unit_ids: list[int],
     *,
@@ -305,6 +309,135 @@ def heartbeat_units(unit_ids: list[int]) -> int:
         {"unit_ids": [int(value) for value in unit_ids]},
     )
     return len(rows)
+
+
+def checkpoint_running_unit(
+    unit_id: int,
+    *,
+    task_run_id: int,
+    attempt_count: int,
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge metadata while fencing on the current task and attempt owner."""
+
+    row = fetch_one_returning(
+        """
+        UPDATE data_sync_units
+        SET metadata = COALESCE(metadata, '{}'::jsonb) || CAST(:metadata AS jsonb),
+            heartbeat_at = now(),
+            updated_at = now()
+        WHERE id = :unit_id
+          AND status = 'RUNNING'
+          AND task_run_id = :task_run_id
+          AND attempt_count = :attempt_count
+        RETURNING *
+        """,
+        {
+            "unit_id": int(unit_id),
+            "task_run_id": int(task_run_id),
+            "attempt_count": int(attempt_count),
+            "metadata": _jsonb(metadata),
+        },
+    )
+    if row is None:
+        raise UnitOwnershipLostError(
+            f"unit {int(unit_id)} is no longer owned by task {int(task_run_id)} "
+            f"attempt {int(attempt_count)}"
+        )
+    return row
+
+
+def mark_unit_ok_fenced(
+    unit_id: int,
+    *,
+    task_run_id: int,
+    attempt_count: int,
+    rows_fetched: int = 0,
+    rows_written: int = 0,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return _mark_unit_fenced(
+        unit_id,
+        task_run_id=task_run_id,
+        attempt_count=attempt_count,
+        status=UNIT_OK,
+        rows_fetched=rows_fetched,
+        rows_written=rows_written,
+        error_code=None,
+        error_summary=None,
+        metadata=metadata,
+    )
+
+
+def mark_unit_failed_fenced(
+    unit_id: int,
+    *,
+    task_run_id: int,
+    attempt_count: int,
+    error_code: str = "UNIT_FAILED",
+    error_summary: str,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return _mark_unit_fenced(
+        unit_id,
+        task_run_id=task_run_id,
+        attempt_count=attempt_count,
+        status=UNIT_FAILED,
+        rows_fetched=0,
+        rows_written=0,
+        error_code=error_code,
+        error_summary=error_summary,
+        metadata=metadata,
+    )
+
+
+def _mark_unit_fenced(
+    unit_id: int,
+    *,
+    task_run_id: int,
+    attempt_count: int,
+    status: str,
+    rows_fetched: int,
+    rows_written: int,
+    error_code: str | None,
+    error_summary: str | None,
+    metadata: dict[str, Any] | None,
+) -> dict[str, Any]:
+    row = fetch_one_returning(
+        """
+        UPDATE data_sync_units
+        SET status = :status,
+            rows_fetched = :rows_fetched,
+            rows_written = :rows_written,
+            heartbeat_at = now(),
+            finished_at = now(),
+            error_code = :error_code,
+            error_summary = :error_summary,
+            metadata = COALESCE(metadata, '{}'::jsonb) || CAST(:metadata AS jsonb),
+            updated_at = now()
+        WHERE id = :unit_id
+          AND status = 'RUNNING'
+          AND task_run_id = :task_run_id
+          AND attempt_count = :attempt_count
+        RETURNING *
+        """,
+        {
+            "unit_id": int(unit_id),
+            "task_run_id": int(task_run_id),
+            "attempt_count": int(attempt_count),
+            "status": status,
+            "rows_fetched": int(rows_fetched),
+            "rows_written": int(rows_written),
+            "error_code": error_code,
+            "error_summary": (error_summary or "")[:1000] if error_summary else None,
+            "metadata": _jsonb(metadata),
+        },
+    )
+    if row is None:
+        raise UnitOwnershipLostError(
+            f"unit {int(unit_id)} terminal write lost task/attempt ownership"
+        )
+    return row
 
 
 def release_running_units(unit_ids: list[int], *, reason: str = "released before processing") -> int:

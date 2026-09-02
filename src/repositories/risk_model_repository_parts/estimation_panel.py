@@ -6,7 +6,7 @@ import math
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 from sqlalchemy import text
@@ -91,6 +91,121 @@ def claim_risk_model_daily_units(
             "task_run_id": task_run_id,
         },
     )
+
+
+class RiskModelOrphanUnitError(RuntimeError):
+    """A target RUNNING unit cannot be safely reclaimed by this task attempt."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+        unit_ids = [int(row["id"]) for row in rows]
+        super().__init__(f"risk model target has unfenceable RUNNING units: {unit_ids}")
+
+
+def reclaim_expired_risk_model_daily_orphans(
+    *,
+    group_key: str,
+    target_dates: list[date],
+    task_run_id: int,
+    stale_minutes: int,
+) -> list[dict[str, Any]]:
+    """Atomically reclaim only expired RUNNING targets owned by this task.
+
+    If any target has another owner, a missing lease timestamp, or a live
+    heartbeat/lock, the whole statement is a no-op and a typed error is raised.
+    The subsequent normal claim increments ``attempt_count`` exactly once.
+    """
+
+    if not target_dates:
+        return []
+    rows = fetch_all(
+        """
+        WITH targets AS MATERIALIZED (
+            SELECT
+                id,
+                task_run_id AS owner_task_run_id,
+                attempt_count,
+                locked_at,
+                heartbeat_at,
+                task_run_id = :task_run_id AS same_task,
+                locked_at IS NOT NULL
+                    AND locked_at < now() - (:stale_minutes * INTERVAL '1 minute')
+                    AS lock_expired,
+                heartbeat_at IS NOT NULL
+                    AND heartbeat_at < now() - (:stale_minutes * INTERVAL '1 minute')
+                    AS heartbeat_expired
+            FROM data_sync_units
+            WHERE group_key = :group_key
+              AND window_start = ANY(:target_dates)
+              AND window_end = window_start
+              AND status = 'RUNNING'
+            FOR UPDATE
+        ),
+        blockers AS (
+            SELECT id
+            FROM targets
+            WHERE NOT same_task OR NOT lock_expired OR NOT heartbeat_expired
+        ),
+        reclaimed AS (
+            UPDATE data_sync_units AS unit
+            SET status = 'STALE',
+                locked_at = NULL,
+                heartbeat_at = NULL,
+                error_code = 'ORPHAN_AFTER_SIGNAL',
+                error_summary = 'expired same-task target reclaimed after worker signal',
+                metadata = COALESCE(unit.metadata, '{}'::jsonb) || jsonb_build_object(
+                    'risk_model_orphan_reclaim',
+                    jsonb_build_object(
+                        'reason', 'orphan_after_signal',
+                        'task_run_id', :task_run_id,
+                        'attempt_before_reclaim', unit.attempt_count,
+                        'reclaimed_at', now()
+                    )
+                ),
+                updated_at = now()
+            FROM targets
+            WHERE unit.id = targets.id
+              AND NOT EXISTS (SELECT 1 FROM blockers)
+            RETURNING unit.id, unit.task_run_id AS owner_task_run_id,
+                      unit.attempt_count, unit.locked_at, unit.heartbeat_at
+        )
+        SELECT
+            'blocked' AS outcome,
+            id,
+            owner_task_run_id,
+            attempt_count,
+            locked_at,
+            heartbeat_at,
+            same_task,
+            lock_expired,
+            heartbeat_expired
+        FROM targets
+        WHERE EXISTS (SELECT 1 FROM blockers)
+        UNION ALL
+        SELECT
+            'reclaimed' AS outcome,
+            id,
+            owner_task_run_id,
+            attempt_count,
+            locked_at,
+            heartbeat_at,
+            TRUE AS same_task,
+            TRUE AS lock_expired,
+            TRUE AS heartbeat_expired
+        FROM reclaimed
+        ORDER BY id
+        """,
+        {
+            "group_key": group_key,
+            "target_dates": sorted(set(target_dates)),
+            "task_run_id": int(task_run_id),
+            "stale_minutes": max(int(stale_minutes), 1),
+        },
+    )
+    blocked = [row for row in rows if row.get("outcome") == "blocked"]
+    if blocked:
+        raise RiskModelOrphanUnitError(blocked)
+    return [row for row in rows if row.get("outcome") == "reclaimed"]
 
 
 def risk_model_daily_unit_status_counts(
@@ -549,6 +664,53 @@ def load_estimation_panel_rows_with_batch_histories(as_of: date, *, lookback_day
     for row in rows:
         code = str(row.get("ts_code") or "").upper()
         enriched.append({**row, **market_histories.get(code, {}), **financial_histories.get(code, {})})
+    return enriched
+
+
+def load_estimation_panel_rows_with_chunked_descriptors(
+    as_of: date,
+    *,
+    lookback_days: int = RISK_MODEL_HISTORY_LOOKBACK_DAYS,
+    chunk_size: int = 250,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Load the one-day panel while bounding history-array residency.
+
+    Return/turnover histories are read for one deterministic code chunk, reduced
+    to the established rolling scalar descriptors, and released before the next
+    chunk.  Cross-sectional standardization still runs once over the complete
+    universe after these PIT-safe scalar inputs have been assembled.
+    """
+
+    rows = load_estimation_panel_rows(as_of, include_histories=False)
+    by_code = {
+        str(row.get("ts_code") or "").upper(): row
+        for row in rows
+        if row.get("ts_code")
+    }
+    codes = sorted(by_code)
+    bounded_chunk = max(int(chunk_size), 1)
+    enriched: list[dict[str, Any]] = []
+    total = len(codes)
+    for start in range(0, total, bounded_chunk):
+        chunk_codes = codes[start : start + bounded_chunk]
+        market_histories = _load_return_histories(
+            chunk_codes,
+            as_of,
+            lookback_days=lookback_days,
+        )
+        financial_histories = _load_financial_histories(chunk_codes, as_of)
+        for code in chunk_codes:
+            histories = market_histories.get(code, {})
+            enriched.append(
+                {
+                    **by_code[code],
+                    **_rolling_descriptors_from_histories(histories),
+                    **financial_histories.get(code, {}),
+                }
+            )
+        if progress_callback is not None:
+            progress_callback(min(start + len(chunk_codes), total), total)
     return enriched
 
 
