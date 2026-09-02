@@ -1,3 +1,4 @@
+# ComponentRelease trigger after credential scope fix (deploy !126).
 .git/
 .claude/
 .ua/
