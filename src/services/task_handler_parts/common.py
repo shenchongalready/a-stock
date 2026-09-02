@@ -18,6 +18,9 @@ from src.services.market.market_data_service import (
     sync_holding_market_data,
 )
 from src.services.data_sync.data_backfill_execution_service import (
+    FACTOR_SNAPSHOT_DEFAULT_CHUNK_SIZE,
+    FACTOR_SNAPSHOT_DEFAULT_RSS_HARD_LIMIT_MB,
+    FACTOR_SNAPSHOT_DEFAULT_RSS_SOFT_LIMIT_MB,
     NEWS_PROVIDER_DEFAULT_WINDOW_DAYS,
     backfill_adj_factors_for_universe,
     backfill_news_providers,

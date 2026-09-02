@@ -147,6 +147,14 @@ def _factor_snapshot_backfill_task(task_id: int, payload: dict[str, Any]) -> dic
         progress_callback=_task_progress_callback(task_id),
         cancel_check=lambda: is_task_cancellation_requested(task_id),
         checkpoint=task_checkpoint,
+        task_run_id=task_id,
+        chunk_size=int(payload.get("chunk_size") or FACTOR_SNAPSHOT_DEFAULT_CHUNK_SIZE),
+        rss_soft_limit_mb=int(
+            payload.get("rss_soft_limit_mb") or FACTOR_SNAPSHOT_DEFAULT_RSS_SOFT_LIMIT_MB
+        ),
+        rss_hard_limit_mb=int(
+            payload.get("rss_hard_limit_mb") or FACTOR_SNAPSHOT_DEFAULT_RSS_HARD_LIMIT_MB
+        ),
     )
     if result.get("cancelled") or is_task_cancellation_requested(task_id):
         mark_task_cancelled(task_id, result=result)

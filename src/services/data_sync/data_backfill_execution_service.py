@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-import logging
+import gc
 import hashlib
+import json
+import logging
+import os
+import resource
+import sys
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from sqlalchemy import text
 
@@ -24,6 +29,7 @@ from src.services.data_sync.data_sync_unit_service import (
     unit_status_counts,
 )
 from src.services.data_sync.unit_runner import run_parallel_pool, run_unit_claim_loop
+from src.services.data_sync.task_run_service import get_task_run, update_factor_snapshot_checkpoint
 from src.services.factor.factor_service import build_factor_snapshot_rows, compute_factor_snapshot, persist_factor_snapshot_rows
 from src.services.factor.factor_snapshot_document_service import upsert_factor_snapshot_document
 from src.services.news_service import sync_news
@@ -40,6 +46,26 @@ NEWS_PROVIDER_DEFAULT_WINDOW_DAYS = 90
 CNINFO_PAGE_SIZE_LIMIT = 50
 CNINFO_MAX_ADAPTIVE_SPLIT_DEPTH = 10
 _TIMESCALE_STORE = TimescaleHistoricalStore()
+FACTOR_SNAPSHOT_DEFAULT_CHUNK_SIZE = 250
+FACTOR_SNAPSHOT_MIN_CHUNK_SIZE = 25
+FACTOR_SNAPSHOT_DEFAULT_RSS_SOFT_LIMIT_MB = 2300
+FACTOR_SNAPSHOT_DEFAULT_RSS_HARD_LIMIT_MB = 2800
+
+
+class FactorSnapshotMemoryLimitError(RuntimeError):
+    """Stop before an OOM and preserve the last committed chunk checkpoint."""
+
+    def __init__(self, terminal_result: dict[str, Any]) -> None:
+        self.terminal_result = terminal_result
+        super().__init__("factor snapshot worker RSS reached the hard safety limit")
+
+
+class FactorSnapshotChunkError(RuntimeError):
+    """Preserve the last committed cursor when a chunk cannot complete."""
+
+    def __init__(self, terminal_result: dict[str, Any], reason: str) -> None:
+        self.terminal_result = terminal_result
+        super().__init__(f"factor snapshot chunk failed: {reason}")
 
 
 def list_backfill_universe(
@@ -164,21 +190,64 @@ def recompute_factor_snapshots_for_universe(
     progress_callback: ProgressCallback | None = None,
     cancel_check: CancelCheck | None = None,
     checkpoint: Callable[[str], None] | None = None,
+    task_run_id: int | None = None,
+    chunk_size: int = FACTOR_SNAPSHOT_DEFAULT_CHUNK_SIZE,
+    rss_soft_limit_mb: int = FACTOR_SNAPSHOT_DEFAULT_RSS_SOFT_LIMIT_MB,
+    rss_hard_limit_mb: int = FACTOR_SNAPSHOT_DEFAULT_RSS_HARD_LIMIT_MB,
 ) -> dict[str, Any]:
     if checkpoint is not None:
         checkpoint("research_snapshot.factor_snapshot.prepare")
     start = _coerce_date(start_date)
     end = _coerce_date(end_date) or date.today()
-    codes = list_backfill_universe(
+    codes = sorted(
+        set(
+            list_backfill_universe(
+                start_date=start,
+                end_date=end,
+                ts_codes=ts_codes,
+                max_symbols=max_symbols,
+            )
+        )
+    )
+    initial_chunk_size = max(FACTOR_SNAPSHOT_MIN_CHUNK_SIZE, min(int(chunk_size), 1000))
+    soft_limit_bytes = max(int(rss_soft_limit_mb), 256) * 1024 * 1024
+    hard_limit_bytes = max(int(rss_hard_limit_mb), int(rss_soft_limit_mb) + 128) * 1024 * 1024
+    workload_fingerprint = _factor_snapshot_workload_fingerprint(
+        codes=codes,
         start_date=start,
         end_date=end,
-        ts_codes=ts_codes,
-        max_symbols=max_symbols,
+        include_external=include_external,
     )
+    saved_checkpoint = _load_factor_snapshot_checkpoint(
+        task_run_id=task_run_id,
+        workload_fingerprint=workload_fingerprint,
+        codes=codes,
+    )
+    completed_count = int(saved_checkpoint.get("completed_count") or 0)
+    cursor = completed_count
+    current_chunk_size = max(
+        FACTOR_SNAPSHOT_MIN_CHUNK_SIZE,
+        min(int(saved_checkpoint.get("next_chunk_size") or initial_chunk_size), initial_chunk_size),
+    )
+    total_timescale_synced = int(saved_checkpoint.get("total_timescale_synced") or 0)
+    documents_written = int(saved_checkpoint.get("documents_written") or 0)
+    chunk_count = int(saved_checkpoint.get("chunk_count") or 0)
+    peak_rss_bytes = int(saved_checkpoint.get("peak_rss_bytes") or 0)
+    if not saved_checkpoint:
+        saved_checkpoint = _factor_snapshot_checkpoint_payload(
+            workload_fingerprint=workload_fingerprint,
+            codes=codes,
+            completed_count=0,
+            next_chunk_size=current_chunk_size,
+            chunk_count=0,
+            total_timescale_synced=0,
+            documents_written=0,
+            peak_rss_bytes=0,
+        )
     configured_workers = config_service.get_system_tushare_parallel_workers(workers)
     worker_count = max(1, min(int(configured_workers), 4 if not include_external else configured_workers))
     if progress_callback:
-        progress_callback(0, len(codes), "factor snapshot recompute prepared")
+        progress_callback(completed_count, len(codes), "factor snapshot recompute prepared")
     try:
         from src.services.event.event_factor_service import event_factor_global_context
 
@@ -195,99 +264,436 @@ def recompute_factor_snapshots_for_universe(
     except Exception:
         market_regime = None
 
-    # PA-perf ③-2：stock context 循环外批量预取（全 universe 一次 ~9 查询）替 per-stock 9 查询 × N(真 587s)。
-    # 批量切片 ctx == 单股 _load_stock_context(同 列/order/limit/dedup);失败 → {} → run_one 回退单股(graceful)。
-    try:
-        from src.services.factor.factor_parts.context_batch import load_stock_contexts_batch
+    samples: list[dict[str, Any]] = []
+    while cursor < len(codes):
+        if cancel_check is not None and cancel_check():
+            break
+        rss_before, process_peak_before = _factor_snapshot_rss_sample()
+        peak_rss_bytes = max(peak_rss_bytes, process_peak_before)
+        if process_peak_before >= hard_limit_bytes:
+            terminal = _factor_snapshot_checkpoint_payload(
+                workload_fingerprint=workload_fingerprint,
+                codes=codes,
+                completed_count=completed_count,
+                next_chunk_size=current_chunk_size,
+                chunk_count=chunk_count,
+                total_timescale_synced=total_timescale_synced,
+                documents_written=documents_written,
+                peak_rss_bytes=peak_rss_bytes,
+            )
+            raise FactorSnapshotMemoryLimitError(
+                _factor_snapshot_terminal_checkpoint(terminal, hard_limit_bytes=hard_limit_bytes)
+            )
 
-        stock_contexts = load_stock_contexts_batch(codes)
-    except Exception:
-        stock_contexts = {}
-
-    def run_one(code: str) -> dict[str, Any]:
-        if checkpoint is not None:
-            checkpoint("research_snapshot.factor_snapshot.before_compute")
-        snapshot = compute_factor_snapshot(
-            code,
-            include_external=include_external,
-            persist=False,
-            event_global_context=event_global_context,
-            market_regime=market_regime,
-            stock_context=stock_contexts.get(str(code).upper()),
+        chunk_codes = codes[cursor : cursor + current_chunk_size]
+        logger.info(
+            "factor snapshot chunk start index=%s size=%s rss_bytes=%s peak_rss_bytes=%s",
+            chunk_count + 1,
+            len(chunk_codes),
+            rss_before,
+            process_peak_before,
         )
-        factor_rows = build_factor_snapshot_rows(snapshot)
-        if checkpoint is not None:
-            checkpoint("research_snapshot.factor_snapshot.after_compute")
-        # PM-3b 子项1：双写 full doc（/factors 读路径物化）。data_as_of = 快照实际数据日（factor_date,
-        # DE-FAB 诚实锚）。仅标准快照（include_external=False）入 doc;doc 写失败不阻塞 long 持久化。
-        if not include_external:
-            try:
-                snap_date = _coerce_date(str(snapshot.get("factor_date") or "")[:10])
-                if snap_date is not None:
-                    if checkpoint is not None:
-                        checkpoint("research_snapshot.factor_snapshot.before_document_persist")
-                    upsert_factor_snapshot_document(
-                        ts_code=code, factor_date=snap_date, data_as_of=snap_date, document=snapshot
-                    )
-            except TaskExecutionHalt:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("factor snapshot document upsert failed code=%s err=%s", code, exc)
-        return {
-            "ts_code": code,
-            "ok": True,
-            "composite_score": snapshot.get("composite_score"),
-            "timescale_synced": 0,
-            "_factor_rows": factor_rows,
-            "_factor_row_count": len(factor_rows),
-            "missing": (snapshot.get("summary") or {}).get("missing") or [],
-        }
+        try:
+            from src.services.factor.factor_parts.context_batch import load_stock_contexts_batch
 
-    parallel_kwargs = dict(
-        worker_count=worker_count,
-        run_one=run_one,
-        progress_stage="factor snapshot",
-        progress_callback=progress_callback,
-        cancel_check=cancel_check,
-    )
-    results = (
-        _run_parallel(codes, **parallel_kwargs, checkpoint=checkpoint)
-        if checkpoint is not None
-        else _run_parallel(codes, **parallel_kwargs)
-    )
-    factor_rows: list[dict[str, Any]] = []
-    for item in results:
-        rows = item.pop("_factor_rows", []) or []
-        if item.get("ok") and rows:
-            factor_rows.extend(rows)
-    if checkpoint is not None:
-        checkpoint("research_snapshot.factor_snapshot.before_bulk_persist")
-    bulk_synced = persist_factor_snapshot_rows(
-        factor_rows,
-        ingest_batch_id=f"factor_snapshot_universe:{datetime.now().isoformat(timespec='seconds')}",
-    )
-    if bulk_synced:
-        for item in results:
-            if item.get("ok"):
-                item["timescale_synced"] = int(item.pop("_factor_row_count", 0) or 0)
-    else:
-        for item in results:
-            item.pop("_factor_row_count", None)
-    return _summary(
-        task="factor.snapshot_backfill",
-        start_date=start,
-        end_date=end,
-        codes=codes,
-        workers=worker_count,
-        results=results,
-        synced_key=None,
-        timescale_key="timescale_synced",
-        extra={
-            "include_external": bool(include_external),
-            "bulk_timescale_synced": int(bulk_synced or 0),
-            "note": "current full-universe factor snapshots recomputed from latest local inputs; not historical as-of replay",
+            stock_contexts = load_stock_contexts_batch(chunk_codes)
+        except Exception:  # noqa: BLE001 - per-code loader remains the established fallback
+            stock_contexts = {}
+
+        def run_one(code: str) -> dict[str, Any]:
+            if checkpoint is not None:
+                checkpoint("research_snapshot.factor_snapshot.before_compute")
+            snapshot = compute_factor_snapshot(
+                code,
+                include_external=include_external,
+                persist=False,
+                event_global_context=event_global_context,
+                market_regime=market_regime,
+                stock_context=stock_contexts.get(str(code).upper()),
+            )
+            factor_rows = build_factor_snapshot_rows(snapshot)
+            if checkpoint is not None:
+                checkpoint("research_snapshot.factor_snapshot.after_compute")
+            document_written = False
+            if not include_external:
+                snap_date = _coerce_date(str(snapshot.get("factor_date") or "")[:10])
+                if snap_date is None:
+                    raise ValueError(f"factor snapshot missing factor_date code={code}")
+                if checkpoint is not None:
+                    checkpoint("research_snapshot.factor_snapshot.before_document_persist")
+                upsert_factor_snapshot_document(
+                    ts_code=code,
+                    factor_date=snap_date,
+                    data_as_of=snap_date,
+                    document=snapshot,
+                )
+                document_written = True
+            return {
+                "ts_code": code,
+                "ok": True,
+                "composite_score": snapshot.get("composite_score"),
+                "timescale_synced": 0,
+                "document_written": document_written,
+                "_factor_rows": factor_rows,
+                "_factor_row_count": len(factor_rows),
+                "missing": (snapshot.get("summary") or {}).get("missing") or [],
+            }
+
+        parallel_kwargs = {
+            "worker_count": worker_count,
+            "run_one": run_one,
+            "progress_stage": "factor snapshot",
+            "progress_callback": None,
+            "cancel_check": cancel_check,
+        }
+        try:
+            chunk_results = (
+                _run_parallel(chunk_codes, **parallel_kwargs, checkpoint=checkpoint)
+                if checkpoint is not None
+                else _run_parallel(chunk_codes, **parallel_kwargs)
+            )
+        except TaskExecutionHalt:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            terminal = _factor_snapshot_failed_summary(
+                start=start,
+                end=end,
+                codes=codes,
+                workers=worker_count,
+                completed_count=completed_count,
+                chunk_results=[{"ok": False, "reason": "chunk_execution_failed"}],
+                include_external=include_external,
+                chunk_count=chunk_count,
+                peak_rss_bytes=peak_rss_bytes,
+                total_timescale_synced=total_timescale_synced,
+                documents_written=documents_written,
+                workload_fingerprint=workload_fingerprint,
+                saved_checkpoint=saved_checkpoint,
+            )
+            raise FactorSnapshotChunkError(terminal, "chunk_execution_failed") from exc
+        chunk_failures = [item for item in chunk_results if not item.get("ok")]
+        if len(chunk_results) != len(chunk_codes) or chunk_failures:
+            terminal = _factor_snapshot_failed_summary(
+                start=start,
+                end=end,
+                codes=codes,
+                workers=worker_count,
+                completed_count=completed_count,
+                chunk_results=chunk_results,
+                include_external=include_external,
+                chunk_count=chunk_count,
+                peak_rss_bytes=peak_rss_bytes,
+                total_timescale_synced=total_timescale_synced,
+                documents_written=documents_written,
+                workload_fingerprint=workload_fingerprint,
+                saved_checkpoint=saved_checkpoint,
+            )
+            raise FactorSnapshotChunkError(terminal, "chunk_result_incomplete")
+
+        factor_rows: list[dict[str, Any]] = []
+        factor_row_counts: list[int] = []
+        for item in chunk_results:
+            factor_rows.extend(item.pop("_factor_rows", []) or [])
+            factor_row_counts.append(int(item.pop("_factor_row_count", 0) or 0))
+        if checkpoint is not None:
+            checkpoint("research_snapshot.factor_snapshot.before_chunk_persist")
+        try:
+            chunk_synced = persist_factor_snapshot_rows(
+                factor_rows,
+                ingest_batch_id=f"factor_snapshot_universe:{workload_fingerprint[:16]}:{chunk_count + 1}",
+            )
+        except Exception as exc:  # noqa: BLE001
+            terminal = _factor_snapshot_failed_summary(
+                start=start,
+                end=end,
+                codes=codes,
+                workers=worker_count,
+                completed_count=completed_count,
+                chunk_results=[{"ok": False, "reason": "long_row_persist_failed"}],
+                include_external=include_external,
+                chunk_count=chunk_count,
+                peak_rss_bytes=peak_rss_bytes,
+                total_timescale_synced=total_timescale_synced,
+                documents_written=documents_written,
+                workload_fingerprint=workload_fingerprint,
+                saved_checkpoint=saved_checkpoint,
+            )
+            raise FactorSnapshotChunkError(terminal, "long_row_persist_failed") from exc
+        expected_rows = sum(factor_row_counts)
+        if int(chunk_synced or 0) != expected_rows:
+            for item in chunk_results:
+                item["ok"] = False
+                item["error"] = "factor snapshot long-row persistence count mismatch"
+            terminal = _factor_snapshot_failed_summary(
+                start=start,
+                end=end,
+                codes=codes,
+                workers=worker_count,
+                completed_count=completed_count,
+                chunk_results=chunk_results,
+                include_external=include_external,
+                chunk_count=chunk_count,
+                peak_rss_bytes=peak_rss_bytes,
+                total_timescale_synced=total_timescale_synced,
+                documents_written=documents_written,
+                workload_fingerprint=workload_fingerprint,
+                saved_checkpoint=saved_checkpoint,
+            )
+            raise FactorSnapshotChunkError(terminal, "long_row_count_mismatch")
+        for item, row_count in zip(chunk_results, factor_row_counts, strict=True):
+            item["timescale_synced"] = row_count
+
+        completed_count += len(chunk_codes)
+        cursor = completed_count
+        chunk_count += 1
+        total_timescale_synced += int(chunk_synced or 0)
+        documents_written += sum(1 for item in chunk_results if item.get("document_written"))
+        samples.extend(chunk_results[: max(0, 20 - len(samples))])
+        stock_contexts.clear()
+        factor_rows.clear()
+        gc.collect()
+        rss_after, process_peak_after = _factor_snapshot_rss_sample()
+        peak_rss_bytes = max(peak_rss_bytes, process_peak_after)
+        next_chunk_size = current_chunk_size
+        if rss_after >= soft_limit_bytes and current_chunk_size > FACTOR_SNAPSHOT_MIN_CHUNK_SIZE:
+            next_chunk_size = max(FACTOR_SNAPSHOT_MIN_CHUNK_SIZE, current_chunk_size // 2)
+        saved_checkpoint = _factor_snapshot_checkpoint_payload(
+            workload_fingerprint=workload_fingerprint,
+            codes=codes,
+            completed_count=completed_count,
+            next_chunk_size=next_chunk_size,
+            chunk_count=chunk_count,
+            total_timescale_synced=total_timescale_synced,
+            documents_written=documents_written,
+            peak_rss_bytes=peak_rss_bytes,
+        )
+        if task_run_id is not None:
+            try:
+                persisted = update_factor_snapshot_checkpoint(task_run_id, checkpoint=saved_checkpoint)
+            except Exception as exc:  # noqa: BLE001
+                terminal = _factor_snapshot_terminal_error(saved_checkpoint, "checkpoint_persist_failed")
+                raise FactorSnapshotChunkError(terminal, "checkpoint_persist_failed") from exc
+            if persisted is None:
+                raise TaskExecutionHalt("factor snapshot checkpoint fence rejected")
+        logger.info(
+            "factor snapshot chunk complete index=%s completed=%s/%s rss_bytes=%s peak_rss_bytes=%s next_chunk_size=%s",
+            chunk_count,
+            completed_count,
+            len(codes),
+            rss_after,
+            process_peak_after,
+            next_chunk_size,
+        )
+        current_chunk_size = next_chunk_size
+        if process_peak_after >= hard_limit_bytes:
+            raise FactorSnapshotMemoryLimitError(
+                _factor_snapshot_terminal_checkpoint(saved_checkpoint, hard_limit_bytes=hard_limit_bytes)
+            )
+        if progress_callback:
+            try:
+                progress_callback(completed_count, len(codes), f"factor snapshot chunk {chunk_count} persisted")
+            except Exception as exc:  # noqa: BLE001
+                terminal = _factor_snapshot_terminal_error(saved_checkpoint, "progress_persist_failed")
+                raise FactorSnapshotChunkError(terminal, "progress_persist_failed") from exc
+
+    cancelled = completed_count < len(codes)
+    return {
+        "task": "factor.snapshot_backfill",
+        "start_date": start.isoformat() if start else None,
+        "end_date": end.isoformat(),
+        "ts_code_count": len(codes),
+        "processed_count": completed_count,
+        "ok_count": completed_count,
+        "failed_count": 0,
+        "parallel_workers": worker_count,
+        "total_timescale_synced": total_timescale_synced,
+        "cancelled": cancelled,
+        "failed": [],
+        "sample": samples,
+        "include_external": bool(include_external),
+        "bulk_timescale_synced": total_timescale_synced,
+        "documents_written": documents_written,
+        "chunk_count": chunk_count,
+        "initial_chunk_size": initial_chunk_size,
+        "final_chunk_size": current_chunk_size,
+        "peak_rss_bytes": peak_rss_bytes,
+        "workload_fingerprint": workload_fingerprint,
+        "checkpoint": saved_checkpoint,
+        "required_artifacts": {
+            "long_rows": {"required": bool(codes), "present": not codes or total_timescale_synced > 0},
+            "snapshot_documents": {
+                "required": bool(codes) and not include_external,
+                "present": include_external or documents_written == completed_count,
+            },
         },
-    )
+        "note": "current full-universe factor snapshots recomputed from latest local inputs; not historical as-of replay",
+    }
+
+
+def _factor_snapshot_workload_fingerprint(
+    *,
+    codes: list[str],
+    start_date: date | None,
+    end_date: date,
+    include_external: bool,
+) -> str:
+    payload = {
+        "codes": codes,
+        "end_date": end_date.isoformat(),
+        "include_external": bool(include_external),
+        "start_date": start_date.isoformat() if start_date else None,
+    }
+    encoded = json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _load_factor_snapshot_checkpoint(
+    *,
+    task_run_id: int | None,
+    workload_fingerprint: str,
+    codes: list[str],
+) -> dict[str, Any]:
+    if task_run_id is None:
+        return {}
+    row = get_task_run(task_run_id)
+    result: Any = row.get("result") if isinstance(row, Mapping) else None
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except json.JSONDecodeError:
+            return {}
+    checkpoint = result.get("factor_snapshot_checkpoint") if isinstance(result, Mapping) else None
+    if not isinstance(checkpoint, Mapping):
+        return {}
+    if checkpoint.get("workload_fingerprint") != workload_fingerprint:
+        logger.warning("factor snapshot checkpoint fingerprint mismatch; restarting from first code")
+        return {}
+    completed = checkpoint.get("completed_count")
+    if isinstance(completed, bool) or not isinstance(completed, int) or not 0 <= completed <= len(codes):
+        logger.warning("factor snapshot checkpoint cursor invalid; restarting from first code")
+        return {}
+    expected_last = codes[completed - 1] if completed else None
+    if checkpoint.get("last_code") != expected_last or checkpoint.get("planned_count") != len(codes):
+        logger.warning("factor snapshot checkpoint workload boundary invalid; restarting from first code")
+        return {}
+    return dict(checkpoint)
+
+
+def _factor_snapshot_checkpoint_payload(
+    *,
+    workload_fingerprint: str,
+    codes: list[str],
+    completed_count: int,
+    next_chunk_size: int,
+    chunk_count: int,
+    total_timescale_synced: int,
+    documents_written: int,
+    peak_rss_bytes: int,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "workload_fingerprint": workload_fingerprint,
+        "planned_count": len(codes),
+        "completed_count": int(completed_count),
+        "last_code": codes[completed_count - 1] if completed_count else None,
+        "next_chunk_size": int(next_chunk_size),
+        "chunk_count": int(chunk_count),
+        "total_timescale_synced": int(total_timescale_synced),
+        "documents_written": int(documents_written),
+        "peak_rss_bytes": int(peak_rss_bytes),
+    }
+
+
+def _factor_snapshot_terminal_checkpoint(
+    checkpoint: Mapping[str, Any],
+    *,
+    hard_limit_bytes: int,
+) -> dict[str, Any]:
+    saved = dict(checkpoint)
+    saved["stop_reason"] = "rss_hard_limit"
+    saved["rss_hard_limit_bytes"] = int(hard_limit_bytes)
+    return {
+        "factor_snapshot_checkpoint": saved,
+        "planned_count": int(saved.get("planned_count") or 0),
+        "processed_count": int(saved.get("completed_count") or 0),
+        "failed_count": 1,
+        "failed": [{"reason": "rss_hard_limit", "last_code": saved.get("last_code")}],
+    }
+
+
+def _factor_snapshot_terminal_error(checkpoint: Mapping[str, Any], reason: str) -> dict[str, Any]:
+    saved = dict(checkpoint)
+    return {
+        "factor_snapshot_checkpoint": saved,
+        "planned_count": int(saved.get("planned_count") or 0),
+        "processed_count": int(saved.get("completed_count") or 0),
+        "failed_count": 1,
+        "failed": [{"reason": str(reason), "last_code": saved.get("last_code")}],
+    }
+
+
+def _factor_snapshot_failed_summary(
+    *,
+    start: date | None,
+    end: date,
+    codes: list[str],
+    workers: int,
+    completed_count: int,
+    chunk_results: list[dict[str, Any]],
+    include_external: bool,
+    chunk_count: int,
+    peak_rss_bytes: int,
+    total_timescale_synced: int,
+    documents_written: int,
+    workload_fingerprint: str,
+    saved_checkpoint: Mapping[str, Any],
+) -> dict[str, Any]:
+    failed = [item for item in chunk_results if not item.get("ok")]
+    if not failed:
+        failed = [{"reason": "chunk_result_count_mismatch"}]
+    processed = completed_count + len(chunk_results)
+    return {
+        "task": "factor.snapshot_backfill",
+        "start_date": start.isoformat() if start else None,
+        "end_date": end.isoformat(),
+        "ts_code_count": len(codes),
+        "processed_count": processed,
+        "ok_count": completed_count + sum(1 for item in chunk_results if item.get("ok")),
+        "failed_count": len(failed),
+        "parallel_workers": workers,
+        "total_timescale_synced": total_timescale_synced,
+        "cancelled": processed < len(codes),
+        "failed": failed[:50],
+        "sample": chunk_results[:20],
+        "include_external": bool(include_external),
+        "documents_written": documents_written,
+        "chunk_count": chunk_count,
+        "peak_rss_bytes": peak_rss_bytes,
+        "workload_fingerprint": workload_fingerprint,
+        "factor_snapshot_checkpoint": dict(saved_checkpoint),
+        "required_artifacts": {
+            "long_rows": False,
+            "snapshot_documents": {"required": not include_external, "present": False},
+        },
+        "note": "current full-universe factor snapshots recomputed from latest local inputs; not historical as-of replay",
+    }
+
+
+def _factor_snapshot_rss_sample() -> tuple[int, int]:
+    """Return current RSS twice; callers keep a task-local sampled peak."""
+
+    current = _current_process_rss_bytes()
+    return current, current
+
+
+def _current_process_rss_bytes() -> int:
+    try:
+        with open("/proc/self/statm", encoding="ascii") as statm:
+            resident_pages = int(statm.read().split()[1])
+        return resident_pages * int(os.sysconf("SC_PAGE_SIZE"))
+    except (OSError, ValueError, IndexError):
+        peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        return peak if sys.platform == "darwin" else peak * 1024
 
 
 def recompute_factor_snapshot_for_code(ts_code: str) -> dict[str, Any]:

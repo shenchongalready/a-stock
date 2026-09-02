@@ -174,6 +174,43 @@ def update_task_progress(
     )
 
 
+def update_factor_snapshot_checkpoint(
+    task_id: int,
+    *,
+    checkpoint: dict[str, Any],
+    execution_token: str | None = None,
+) -> dict[str, Any] | None:
+    """Persist a fenced, restartable checkpoint without publishing success."""
+
+    if _execution_write_is_blocked():
+        return None
+    resolved_token = _resolved_execution_token(task_id, execution_token)
+    if resolved_token is None:
+        return None
+    return fetch_one_returning(
+        """
+        UPDATE task_runs
+        SET result = jsonb_set(
+                COALESCE(result, '{}'::jsonb),
+                '{factor_snapshot_checkpoint}',
+                CAST(:checkpoint AS jsonb),
+                true
+            ),
+            last_heartbeat_at = now(),
+            updated_at = now()
+        WHERE id = :task_id
+          AND status = 'running'
+          AND execution_token = :execution_token
+        RETURNING *
+        """,
+        {
+            "task_id": int(task_id),
+            "checkpoint": _jsonb(checkpoint),
+            "execution_token": resolved_token,
+        },
+    )
+
+
 def request_task_cancellation(task_id: int) -> dict[str, Any] | None:
     return fetch_one_returning(
         """
