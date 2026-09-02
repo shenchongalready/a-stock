@@ -22,7 +22,6 @@ from src.services.data_sync.data_sync_unit_service import (
     mark_unit_failed,
     mark_unit_ok,
     prepare_sync_units,
-    unit_status_counts,
 )
 from src.services.factor.risk_model_vra_service import apply_vra_to_factor_covariance_result
 
@@ -99,7 +98,12 @@ def run_risk_model_daily_backfill(
     cancel_check: Any | None = None,
 ) -> dict[str, Any]:
     prepared = prepare_risk_model_daily_units(start_date=start_date, end_date=end_date, task_run_id=task_run_id)
-    claimed = _claim_risk_model_daily_units(limit=max(1, int(max_units)), task_run_id=task_run_id)
+    target_dates = _prepared_target_dates(prepared)
+    claimed = _claim_risk_model_daily_units(
+        target_dates=target_dates,
+        limit=max(1, int(max_units)),
+        task_run_id=task_run_id,
+    )
     results: list[dict[str, Any]] = []
     total = len(claimed)
     for idx, unit in enumerate(claimed, start=1):
@@ -116,7 +120,7 @@ def run_risk_model_daily_backfill(
         "processed": len(results),
         "ok": sum(1 for item in results if item.get("ok")),
         "failed": sum(1 for item in results if not item.get("ok")),
-        "unit_counts": unit_status_counts(RISK_MODEL_DAILY_GROUP),
+        "unit_counts": _target_unit_status_counts(target_dates),
         "results": results,
     }
 
@@ -137,7 +141,12 @@ def run_risk_model_bulk_backfill(
 ) -> dict[str, Any]:
     prepared = prepare_risk_model_daily_units(start_date=start_date, end_date=end_date, task_run_id=task_run_id)
     claim_limit = max(1, int(max_units)) if max_units is not None else 100000
-    claimed = _claim_risk_model_daily_units(limit=claim_limit, task_run_id=task_run_id)
+    target_dates = _prepared_target_dates(prepared)
+    claimed = _claim_risk_model_daily_units(
+        target_dates=target_dates,
+        limit=claim_limit,
+        task_run_id=task_run_id,
+    )
     if not claimed:
         return {
             "prepared": prepared,
@@ -145,7 +154,7 @@ def run_risk_model_bulk_backfill(
             "processed": 0,
             "ok": 0,
             "failed": 0,
-            "unit_counts": unit_status_counts(RISK_MODEL_DAILY_GROUP),
+            "unit_counts": _target_unit_status_counts(target_dates),
             "results": [],
         }
     units_by_date: dict[date, dict[str, Any]] = {}
@@ -160,7 +169,7 @@ def run_risk_model_bulk_backfill(
             "processed": 0,
             "ok": 0,
             "failed": len(claimed),
-            "unit_counts": unit_status_counts(RISK_MODEL_DAILY_GROUP),
+            "unit_counts": _target_unit_status_counts(target_dates),
             "results": [],
         }
     ordered_dates = sorted(units_by_date)
@@ -275,7 +284,7 @@ def run_risk_model_bulk_backfill(
         "processed": len(results),
         "ok": sum(1 for item in results if item.get("ok")),
         "failed": sum(1 for item in results if not item.get("ok")),
-        "unit_counts": unit_status_counts(RISK_MODEL_DAILY_GROUP),
+        "unit_counts": _target_unit_status_counts(target_dates),
         "stage_seconds": {key: round(value, 6) for key, value in stage_seconds.items()},
         "results": results,
     }
@@ -407,15 +416,43 @@ def prepare_risk_model_daily_units(*, start_date: date, end_date: date, task_run
         }
         for trade_date in dates
     ]
-    return prepare_sync_units(group_key=RISK_MODEL_DAILY_GROUP, units=units, task_run_id=task_run_id)
+    result = prepare_sync_units(
+        group_key=RISK_MODEL_DAILY_GROUP,
+        units=units,
+        task_run_id=task_run_id,
+    )
+    return {**result, "target_dates": [trade_date.isoformat() for trade_date in dates]}
 
 
 
-def _claim_risk_model_daily_units(*, limit: int, task_run_id: int | None = None) -> list[dict[str, Any]]:
+def _claim_risk_model_daily_units(
+    *,
+    target_dates: list[date],
+    limit: int,
+    task_run_id: int | None = None,
+) -> list[dict[str, Any]]:
     return risk_model_repository.claim_risk_model_daily_units(
         group_key=RISK_MODEL_DAILY_GROUP,
+        target_dates=target_dates,
         limit=max(int(limit), 1),
         task_run_id=task_run_id,
+    )
+
+
+def _prepared_target_dates(prepared: dict[str, Any]) -> list[date]:
+    dates = [
+        parsed
+        for value in prepared.get("target_dates") or []
+        for parsed in [pit_data_repository.date_value(value)]
+        if parsed is not None
+    ]
+    return sorted(set(dates))
+
+
+def _target_unit_status_counts(target_dates: list[date]) -> dict[str, int]:
+    return risk_model_repository.risk_model_daily_unit_status_counts(
+        group_key=RISK_MODEL_DAILY_GROUP,
+        target_dates=target_dates,
     )
 
 

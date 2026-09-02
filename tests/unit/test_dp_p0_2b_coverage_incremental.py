@@ -604,7 +604,7 @@ def test_migration_104_shape_and_unique_head() -> None:
     assert "PENDING" in source
     assert "ts_daily_quotes" in source and "GROUP BY" not in source and "COUNT(" not in source
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert script.get_heads() == ["20260725_115"]
+    assert script.get_heads() == ["20260902_116"]
     assert script.get_revision("20260718_105").down_revision == "20260718_104"
 
 

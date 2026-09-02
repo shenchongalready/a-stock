@@ -384,9 +384,17 @@ def test_rp3_bulk_backfill_preloads_once_and_processes_dates_in_order(monkeypatc
         {"id": 102, "window_start": end},
     ]
 
-    monkeypatch.setattr(rms_compute, "prepare_risk_model_daily_units", lambda **kwargs: {"planned": 2, "inserted": 0})
+    monkeypatch.setattr(
+        rms_compute,
+        "prepare_risk_model_daily_units",
+        lambda **kwargs: {
+            "planned": 2,
+            "inserted": 0,
+            "target_dates": [start.isoformat(), end.isoformat()],
+        },
+    )
     monkeypatch.setattr(rms_compute, "_claim_risk_model_daily_units", lambda **kwargs: units)
-    monkeypatch.setattr(rms_compute, "unit_status_counts", lambda group_key: {"OK": 2})
+    monkeypatch.setattr(rms_compute, "_target_unit_status_counts", lambda target_dates: {"OK": 2})
 
     def fake_preload(**kwargs):
         calls.append(("preload", (kwargs["start_date"], kwargs["end_date"])))
@@ -513,10 +521,64 @@ def test_fb2_risk_model_units_claim_by_trade_date(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(estimation_panel, "fetch_all", fake_fetch_all)
 
-    risk_model_repository.claim_risk_model_daily_units(group_key="risk-model:daily", limit=25, task_run_id=1107)
+    target = date(2026, 9, 2)
+    risk_model_repository.claim_risk_model_daily_units(
+        group_key="risk-model:daily",
+        target_dates=[target],
+        limit=25,
+        task_run_id=1107,
+    )
 
     assert "ORDER BY window_start ASC, id ASC" in str(captured["sql"])
-    assert captured["params"] == {"group_key": "risk-model:daily", "limit": 25, "task_run_id": 1107}
+    assert "window_start = ANY(:target_dates)" in str(captured["sql"])
+    assert "status IN ('PENDING', 'FAILED', 'STALE')" in str(captured["sql"])
+    assert captured["params"] == {
+        "group_key": "risk-model:daily",
+        "target_dates": [target],
+        "limit": 25,
+        "task_run_id": 1107,
+    }
+
+
+def test_risk_model_daily_terminal_counts_are_scoped_to_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = date(2026, 9, 2)
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(
+        rms_compute,
+        "prepare_risk_model_daily_units",
+        lambda **kwargs: {
+            "planned": 1,
+            "inserted": 1,
+            "target_dates": [target.isoformat()],
+        },
+    )
+    def claim_target(**kwargs):
+        seen["claim"] = kwargs
+        return []
+
+    monkeypatch.setattr(rms_compute, "_claim_risk_model_daily_units", claim_target)
+
+    def target_counts(target_dates):
+        seen["counts"] = target_dates
+        return {"RUNNING": 0, "STALE": 0, "OK": 1}
+
+    monkeypatch.setattr(rms_compute, "_target_unit_status_counts", target_counts)
+
+    result = risk_model_service.run_risk_model_daily_backfill(
+        start_date=target,
+        end_date=target,
+        task_run_id=13341,
+    )
+
+    assert seen["claim"] == {
+        "target_dates": [target],
+        "limit": 1,
+        "task_run_id": 13341,
+    }
+    assert seen["counts"] == [target]
+    assert result["unit_counts"] == {"RUNNING": 0, "STALE": 0, "OK": 1}
 
 
 def test_sr2_bulk_context_persists_full_aligned_specific_returns(monkeypatch: pytest.MonkeyPatch) -> None:

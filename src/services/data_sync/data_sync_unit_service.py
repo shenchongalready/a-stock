@@ -13,6 +13,7 @@ from src.infrastructure.postgres import fetch_all, fetch_one_returning, session_
 
 UNIT_PENDING = "PENDING"
 UNIT_RUNNING = "RUNNING"
+UNIT_STALE = "STALE"
 UNIT_OK = "OK"
 UNIT_FAILED = "FAILED"
 UNIT_SKIPPED = "SKIPPED"
@@ -163,8 +164,8 @@ def claim_sync_units(*, group_key: str, limit: int, task_run_id: int | None = No
             SELECT id
             FROM data_sync_units
             WHERE group_key = :group_key
-              AND status IN ('PENDING', 'FAILED')
-              AND attempt_count < max_attempts
+              AND status IN ('PENDING', 'FAILED', 'STALE')
+              AND (status = 'STALE' OR attempt_count < max_attempts)
             ORDER BY id
             LIMIT :limit
             FOR UPDATE SKIP LOCKED
@@ -186,6 +187,109 @@ def claim_sync_units(*, group_key: str, limit: int, task_run_id: int | None = No
         """,
         {"group_key": group_key, "limit": max(int(limit), 1), "task_run_id": task_run_id},
     )
+
+
+class StaleUnitRecoveryError(RuntimeError):
+    """Raised when an exact stale-unit recovery set is not safe to apply."""
+
+
+def mark_running_units_stale(
+    unit_ids: list[int],
+    *,
+    group_key: str,
+) -> list[dict[str, Any]]:
+    """Atomically mark only the listed RUNNING units as STALE.
+
+    Attempt counters and the existing error reason are deliberately preserved.
+    STALE is claimable by a future bounded/full backfill, while clearing the
+    abandoned lock and heartbeat prevents the old owner from looking live.
+    """
+
+    normalized = [int(value) for value in unit_ids]
+    if not normalized:
+        raise ValueError("at least one unit id is required")
+    if any(value <= 0 for value in normalized):
+        raise ValueError("unit ids must be positive")
+    if len(set(normalized)) != len(normalized):
+        raise ValueError("unit ids must be unique")
+    if not str(group_key).strip():
+        raise ValueError("group_key is required")
+
+    fields = """
+        id, group_key, task_run_id, window_start, window_end, status,
+        attempt_count, max_attempts, error_code, error_summary,
+        locked_at, heartbeat_at, started_at, finished_at, updated_at
+    """
+    params = {"unit_ids": normalized, "group_key": str(group_key)}
+    with session_scope() as session:
+        before_rows = [
+            dict(row)
+            for row in session.execute(
+                text(
+                    f"""
+                    SELECT {fields}
+                    FROM data_sync_units
+                    WHERE id = ANY(:unit_ids)
+                    FOR UPDATE
+                    """
+                ),
+                params,
+            ).mappings()
+        ]
+        by_id = {int(row["id"]): row for row in before_rows}
+        missing = [unit_id for unit_id in normalized if unit_id not in by_id]
+        wrong_group = [
+            unit_id
+            for unit_id in normalized
+            if unit_id in by_id and by_id[unit_id]["group_key"] != group_key
+        ]
+        not_running = [
+            unit_id
+            for unit_id in normalized
+            if unit_id in by_id and by_id[unit_id]["status"] != UNIT_RUNNING
+        ]
+        if missing or wrong_group or not_running:
+            raise StaleUnitRecoveryError(
+                "exact stale-unit set rejected: "
+                f"missing={missing}, wrong_group={wrong_group}, "
+                f"not_running={not_running}"
+            )
+
+        after_rows = [
+            dict(row)
+            for row in session.execute(
+                text(
+                    f"""
+                    UPDATE data_sync_units
+                    SET status = 'STALE',
+                        locked_at = NULL,
+                        heartbeat_at = NULL,
+                        updated_at = now()
+                    WHERE id = ANY(:unit_ids)
+                      AND group_key = :group_key
+                      AND status = 'RUNNING'
+                    RETURNING {fields}
+                    """
+                ),
+                params,
+            ).mappings()
+        ]
+        after_by_id = {int(row["id"]): row for row in after_rows}
+        if set(after_by_id) != set(normalized):
+            raise StaleUnitRecoveryError("exact stale-unit update lost a locked row")
+        for unit_id in normalized:
+            before = by_id[unit_id]
+            after = after_by_id[unit_id]
+            preserved = ("attempt_count", "max_attempts", "error_code", "error_summary")
+            if any(before[field] != after[field] for field in preserved):
+                raise StaleUnitRecoveryError(
+                    f"unit {unit_id} attempt/reason changed during stale recovery"
+                )
+
+    return [
+        {"unit_id": unit_id, "before": by_id[unit_id], "after": after_by_id[unit_id]}
+        for unit_id in normalized
+    ]
 
 
 def heartbeat_units(unit_ids: list[int]) -> int:
@@ -380,7 +484,14 @@ def unit_status_counts(group_key: str | None = None) -> dict[str, int]:
         """,
         params,
     )
-    counts = {UNIT_PENDING: 0, UNIT_RUNNING: 0, UNIT_OK: 0, UNIT_FAILED: 0, UNIT_SKIPPED: 0}
+    counts = {
+        UNIT_PENDING: 0,
+        UNIT_RUNNING: 0,
+        UNIT_STALE: 0,
+        UNIT_OK: 0,
+        UNIT_FAILED: 0,
+        UNIT_SKIPPED: 0,
+    }
     for row in rows:
         counts[str(row["status"])] = int(row["count"] or 0)
     return counts

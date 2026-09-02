@@ -155,7 +155,7 @@ def validate_task_result(task_type: str, result: Any) -> Mapping[str, Any]:
 
 
 def _validate_running_units(task_type: str, result: Mapping[str, Any]) -> None:
-    for field in ("running", "running_count"):
+    for field in ("running", "running_count", "stale", "stale_count"):
         if _has_failure_value(result.get(field)):
             raise TaskResultContractError(task_type, f"{field}_nonzero")
     for field in ("status_counts", "unit_status_counts", "unit_counts", "counts"):
@@ -167,6 +167,11 @@ def _validate_running_units(task_type: str, result: Mapping[str, Any]) -> None:
             running = status_counts.get("RUNNING")
         if _has_failure_value(running):
             raise TaskResultContractError(task_type, f"{field}_running_nonzero")
+        stale = status_counts.get("stale")
+        if stale is None:
+            stale = status_counts.get("STALE")
+        if _has_failure_value(stale):
+            raise TaskResultContractError(task_type, f"{field}_stale_nonzero")
 
 
 def _validate_required_artifacts(task_type: str, result: Mapping[str, Any]) -> None:

@@ -760,7 +760,7 @@ def test_migration_105_is_unique_head_and_schema_snapshot_matches() -> None:
     schema = (ROOT / "src/infrastructure/schema.py").read_text(encoding="utf-8")
     migration_source = (ROOT / "alembic/versions/20260718_105_scheduler_slot_claims.py").read_text(encoding="utf-8")
 
-    assert script.get_heads() == ["20260725_115"]
+    assert script.get_heads() == ["20260902_116"]
     assert migration.down_revision == "20260718_104"
     assert "scheduled_slot TIMESTAMPTZ" in schema
     assert "owner_id VARCHAR(160)" in schema

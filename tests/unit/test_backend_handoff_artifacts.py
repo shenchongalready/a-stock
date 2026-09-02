@@ -102,7 +102,7 @@ def test_handoff_manifest_is_exact_deterministic_and_binds_all_sources(
     assert document["release"]["image"] == IMAGE
     assert document["release"]["architecture"] == "amd64"
     assert document["release"]["revision"] == HEAD
-    assert document["release"]["alembic_head"] == "20260725_115"
+    assert document["release"]["alembic_head"] == "20260902_116"
     expected_sources = {
         "contract_final": ROOT / "docs/CONTRACT-FINAL.md",
         "route_manifest": ROOT / "contracts/api-route-manifest.json",
@@ -110,16 +110,16 @@ def test_handoff_manifest_is_exact_deterministic_and_binds_all_sources(
     for name, source in expected_sources.items():
         item = document["contracts"][name]
         assert item["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
-    schema = ROOT / "release/schema-verification/20260725_115.sql"
+    schema = ROOT / "release/schema-verification/20260902_116.sql"
     assert document["migration"]["schema_verification"] == {
-        "path": "release/schema-verification/20260725_115.sql",
+        "path": "release/schema-verification/20260902_116.sql",
         "sha256": hashlib.sha256(schema.read_bytes()).hexdigest(),
     }
     assert document["deploy"] == {
         "release_manifest": "releases/backend/current.json",
         "handoff_manifest": "releases/backend/handoff.json",
         "schema_verification": (
-            "releases/backend/schema-verification/20260725_115.sql"
+            "releases/backend/schema-verification/20260902_116.sql"
         ),
     }
 
@@ -544,7 +544,7 @@ def test_existing_deploy_artifacts_update_only_real_master_differences(
     expected = _deploy_target_files(artifacts)
     current_path = "releases/backend/current.json"
     handoff_path = "releases/backend/handoff.json"
-    schema_path = "releases/backend/schema-verification/20260725_115.sql"
+    schema_path = "releases/backend/schema-verification/20260902_116.sql"
     api = FakeApi()
     api.set_master_files(
         {
@@ -601,7 +601,7 @@ def test_missing_file_posts_existing_file_puts_and_unchanged_file_is_inherited(
     expected = _deploy_target_files(artifacts)
     current_path = "releases/backend/current.json"
     handoff_path = "releases/backend/handoff.json"
-    schema_path = "releases/backend/schema-verification/20260725_115.sql"
+    schema_path = "releases/backend/schema-verification/20260902_116.sql"
     api = FakeApi()
     api.set_master_files(
         {
@@ -636,7 +636,7 @@ def test_branch_blob_drift_between_read_and_update_fails_closed(
     expected = _deploy_target_files(artifacts)
     current_path = "releases/backend/current.json"
     handoff_path = "releases/backend/handoff.json"
-    schema_path = "releases/backend/schema-verification/20260725_115.sql"
+    schema_path = "releases/backend/schema-verification/20260902_116.sql"
     branch = f"bot/backend-release/{HEAD}"
     api = FakeApi()
     api.set_master_files(
@@ -916,7 +916,7 @@ def test_gitea_full_nonempty_compare_still_requires_merge_base_and_files() -> No
 def test_gitea_127_nonempty_compact_compare_is_parsed_but_unproven() -> None:
     current_path = "releases/backend/current.json"
     handoff_path = "releases/backend/handoff.json"
-    schema_path = "releases/backend/schema-verification/20260725_115.sql"
+    schema_path = "releases/backend/schema-verification/20260902_116.sql"
     newest = "e" * 40
     middle = "d" * 40
     oldest = "9" * 40

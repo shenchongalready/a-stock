@@ -928,4 +928,4 @@ def test_migration_107_lossy_irreversible_downgrade_guard(monkeypatch: pytest.Mo
 
 def test_alembic_has_one_current_head() -> None:
     script = ScriptDirectory.from_config(Config(str(_ROOT / "alembic.ini")))
-    assert script.get_heads() == ["20260725_115"]
+    assert script.get_heads() == ["20260902_116"]

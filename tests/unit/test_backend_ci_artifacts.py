@@ -534,7 +534,7 @@ def test_release_manifest_is_exact_deterministic_and_current(tmp_path: Path) -> 
     target = controlled / "backend-release.json"
     image = f"{REPOSITORY}@sha256:{DIGEST}"
     head = module.current_alembic_head(ROOT)
-    assert head == "20260725_115"
+    assert head == "20260902_116"
 
     module.write_manifest(
         target,

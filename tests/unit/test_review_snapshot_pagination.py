@@ -637,4 +637,4 @@ def test_migration_109_is_unique_head_and_schema_snapshot_matches() -> None:
         capture_output=True,
         text=True,
     )
-    assert completed.stdout.strip() == "20260725_115 (head)"
+    assert completed.stdout.strip() == "20260902_116 (head)"

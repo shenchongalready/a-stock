@@ -46,15 +46,25 @@ def _announced_row_for_period(
     return None
 
 
-def claim_risk_model_daily_units(*, group_key: str, limit: int, task_run_id: int | None = None) -> list[dict[str, Any]]:
+def claim_risk_model_daily_units(
+    *,
+    group_key: str,
+    target_dates: list[date],
+    limit: int,
+    task_run_id: int | None = None,
+) -> list[dict[str, Any]]:
+    if not target_dates:
+        return []
     return fetch_all(
         """
         WITH picked AS (
             SELECT id
             FROM data_sync_units
             WHERE group_key = :group_key
-              AND status IN ('PENDING', 'FAILED')
-              AND attempt_count < max_attempts
+              AND window_start = ANY(:target_dates)
+              AND window_end = window_start
+              AND status IN ('PENDING', 'FAILED', 'STALE')
+              AND (status = 'STALE' OR attempt_count < max_attempts)
             ORDER BY window_start ASC, id ASC
             LIMIT :limit
             FOR UPDATE SKIP LOCKED
@@ -74,8 +84,44 @@ def claim_risk_model_daily_units(*, group_key: str, limit: int, task_run_id: int
         WHERE u.id = picked.id
         RETURNING u.*
         """,
-        {"group_key": group_key, "limit": max(int(limit), 1), "task_run_id": task_run_id},
+        {
+            "group_key": group_key,
+            "target_dates": target_dates,
+            "limit": max(int(limit), 1),
+            "task_run_id": task_run_id,
+        },
     )
+
+
+def risk_model_daily_unit_status_counts(
+    *,
+    group_key: str,
+    target_dates: list[date],
+) -> dict[str, int]:
+    counts = {
+        "PENDING": 0,
+        "RUNNING": 0,
+        "STALE": 0,
+        "OK": 0,
+        "FAILED": 0,
+        "SKIPPED": 0,
+    }
+    if not target_dates:
+        return counts
+    rows = fetch_all(
+        """
+        SELECT status, COUNT(*) AS count
+        FROM data_sync_units
+        WHERE group_key = :group_key
+          AND window_start = ANY(:target_dates)
+          AND window_end = window_start
+        GROUP BY status
+        """,
+        {"group_key": group_key, "target_dates": target_dates},
+    )
+    for row in rows:
+        counts[str(row["status"])] = int(row["count"] or 0)
+    return counts
 
 
 @dataclass

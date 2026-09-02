@@ -36,6 +36,7 @@ pytestmark = pytest.mark.unit
         ("smoke", {"status_counts": {"RUNNING": 1}}, "status_counts_running_nonzero"),
         ("smoke", {"unit_status_counts": {"RUNNING": 1}}, "unit_status_counts_running_nonzero"),
         ("smoke", {"unit_counts": {"running": 1}}, "unit_counts_running_nonzero"),
+        ("smoke", {"unit_counts": {"STALE": 1}}, "unit_counts_stale_nonzero"),
         ("smoke", {"counts": {"RUNNING": 1}}, "counts_running_nonzero"),
         ("smoke", {"planned": 2, "processed": 1}, "count_mismatch"),
         (

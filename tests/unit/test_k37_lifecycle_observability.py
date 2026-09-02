@@ -166,7 +166,7 @@ def test_migration_114_hypertable_policies_index_and_lossy_guard(
 
     assert migration.revision == "20260723_114"
     assert migration.down_revision == "20260722_113"
-    assert script.get_heads() == ["20260725_115"]
+    assert script.get_heads() == ["20260902_116"]
     assert "create_hypertable" in source
     assert "provider_health_history" in source
     assert "timescaledb.compress_segmentby = 'source_kind,source_key'" in source
