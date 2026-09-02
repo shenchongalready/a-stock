@@ -37,6 +37,7 @@ from src.services.data_sync.data_incremental_schedule_service import (
     build_postmarket_incremental_decision,
 )
 from src.services.data_sync.data_source_health_service import run_health_check
+from src.services.data_sync.scheduler_decision_service import record_postmarket_gate_decision
 from src.services.data_sync.data_sync_unit_service import (
     cleanup_terminal_sync_units,
 )
@@ -248,11 +249,21 @@ def job_postmarket_enrichment_sync(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _postmarket_followup_gate(args: dict[str, Any], *, required_datasets: list[str] | None = None) -> dict[str, Any]:
+def _postmarket_followup_gate(
+    args: dict[str, Any],
+    *,
+    required_datasets: list[str] | None = None,
+) -> dict[str, Any]:
     decision = build_postmarket_followup_decision(
         min_ready_hour=int(args.get("min_ready_hour") or 20),
         required_datasets=required_datasets or args.get("required_datasets") or ["daily"],
     )
+    expected_task = args.get("__expected_task")
+    if expected_task is not None and decision.get("kind") == "postmarket_followup_gate":
+        decision = {
+            **decision,
+            "gate_audit": record_postmarket_gate_decision(expected_task=expected_task, gate=decision),
+        }
     if not decision.get("should_queue"):
         return {"skipped": True, **decision}
     return decision
@@ -299,7 +310,10 @@ def _enqueue_research_snapshot_pipeline(target: str, args: dict[str, Any]) -> di
 
 def job_postmarket_research_snapshot_pipeline(args: dict[str, Any]) -> dict[str, Any]:
     """盘后研究快照链路：因子快照 -> 市场状态/风格 -> 数据覆盖快照 -> 覆盖摘要刷新 -> 日收益物化刷新 -> 因子验证缓存刷新。"""
-    gate = _postmarket_followup_gate(args, required_datasets=["daily", "daily_basic", "adj_factors"])
+    gate = _postmarket_followup_gate(
+        {**args, "__expected_task": "market.research_snapshot_pipeline"},
+        required_datasets=["daily", "daily_basic", "adj_factors"],
+    )
     if not gate.get("should_queue"):
         return gate
     return _enqueue_research_snapshot_pipeline(str(gate.get("target_trade_date")), args)
@@ -530,7 +544,10 @@ def job_postmarket_risk_model(args: dict[str, Any]) -> dict[str, Any]:
     ts_adj_factors + ts_daily_basic + financial_*（内存算收益），**不依赖 daily_returns**（pipeline 第5步
     产物），故无需挂进 pipeline、不吃其失败耦合与 9000s timeout。gate 仅需 synced datasets，全可见。
     """
-    gate = _postmarket_followup_gate(args, required_datasets=["daily", "daily_basic", "adj_factors"])
+    gate = _postmarket_followup_gate(
+        {**args, "__expected_task": "risk_model.daily_backfill"},
+        required_datasets=["daily", "daily_basic", "adj_factors"],
+    )
     if not gate.get("should_queue"):
         return gate
     target = gate.get("target_trade_date")
@@ -557,7 +574,10 @@ def job_postmarket_factor_history(args: dict[str, Any]) -> dict[str, Any]:
     不退役,亦为 ① 删污染（factor_service 段）后的诚实 PIT 重填源。不依赖 daily_returns/pipeline,gate 仅需
     synced datasets（daily/daily_basic/adj_factors）。滚动窗 days_back 幂等 UPSERT 自愈漏日。
     """
-    gate = _postmarket_followup_gate(args, required_datasets=["daily", "daily_basic", "adj_factors"])
+    gate = _postmarket_followup_gate(
+        {**args, "__expected_task": "factor.history_backfill"},
+        required_datasets=["daily", "daily_basic", "adj_factors"],
+    )
     if not gate.get("should_queue"):
         return gate
     target = gate.get("target_trade_date")
@@ -724,6 +744,32 @@ def job_factor_science_periodic_research(args: dict[str, Any]) -> dict[str, Any]
         idempotency_key=f"scheduler:factor_science_periodic_research:{today.year}:{today.month:02d}",
         max_retries=0,
         timeout_seconds=86400,
+    )
+
+
+def job_factor_direction_monitor(args: dict[str, Any]) -> dict[str, Any]:
+    """Daily read-only factor-direction evidence snapshot; never wires execution."""
+
+    target = args.get("as_of")
+    return _enqueue_scheduler_task(
+        task_type="factor.direction_monitor",
+        payload={"as_of": target} if target else {},
+        idempotency_key=f"scheduler:factor_direction_monitor:{target or date.today().isoformat()}",
+        max_retries=1,
+        timeout_seconds=900,
+    )
+
+
+def job_research_derived_freshness(args: dict[str, Any]) -> dict[str, Any]:
+    """Publish latest-date/cardinality metrics for derived research tables."""
+
+    del args
+    return _enqueue_scheduler_task(
+        task_type="research.derived_freshness",
+        payload={},
+        idempotency_key=f"scheduler:research_derived_freshness:{date.today().isoformat()}",
+        max_retries=1,
+        timeout_seconds=300,
     )
 
 
@@ -1387,6 +1433,28 @@ def register_default_jobs() -> list[str]:
             skip_holidays=True,
             max_retries=1,
             args={"days_back": 5, "max_symbols": 10000, "min_ready_hour": 20, "timeout_seconds": 3600},
+        ),
+        JobDefinition(
+            name="factor_direction_monitor",
+            handler=job_factor_direction_monitor,
+            description="因子方向只读监控快照（实证方向、不可执行；数据不足时诚实 insufficient）",
+            cron_hour=23,
+            cron_minute=10,
+            cron_weekdays=(0, 1, 2, 3, 4),
+            skip_holidays=True,
+            max_retries=1,
+            args={},
+        ),
+        JobDefinition(
+            name="research_derived_freshness",
+            handler=job_research_derived_freshness,
+            description="研究派生表最新日期与当日基数只读度量",
+            cron_hour=23,
+            cron_minute=15,
+            cron_weekdays=(0, 1, 2, 3, 4),
+            skip_holidays=True,
+            max_retries=1,
+            args={},
         ),
         JobDefinition(
             name="alert_evaluation",

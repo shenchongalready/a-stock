@@ -470,7 +470,7 @@ def test_fundamental_manual_explicit_date_and_registration_shape(monkeypatch: py
 
     assert captured[0]["payload"]["ann_date"] == "2026-07-19"
     assert ":2026-07-19:system:all" in captured[0]["idempotency_key"]
-    assert len(names) == len(registered) == 50
+    assert len(names) == len(registered) == 52
     assert fundamental.cron_hour == 22 and fundamental.cron_minute == 0
     assert fundamental.cron_weekdays == (0, 1, 2, 3, 4, 5, 6)
     assert fundamental.skip_holidays is False

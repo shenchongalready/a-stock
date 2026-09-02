@@ -187,14 +187,14 @@ def test_scheduler_handler_passes_limits_and_propagates_errors(monkeypatch: pyte
         jobs.job_action_queue_compensation({})
 
 
-def test_scheduler_registers_all_days_ten_minute_job_and_real_count_50(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scheduler_registers_all_days_ten_minute_job_and_real_count_52(monkeypatch: pytest.MonkeyPatch) -> None:
     registered: list[Any] = []
     monkeypatch.setattr(jobs, "register_job", registered.append)
 
     names = jobs.register_default_jobs()
     target = next(job for job in registered if job.name == "action_queue_compensation")
 
-    assert len(registered) == len(names) == 50
+    assert len(registered) == len(names) == 52
     assert names.count("action_queue_compensation") == 1
     assert target.handler is jobs.job_action_queue_compensation
     assert target.interval_seconds == 10 * 60

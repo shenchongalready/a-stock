@@ -9,6 +9,16 @@ from src.services.data_sync.task_outcome_service import (
 )
 from src.services.task_handler_parts.common import *  # noqa: F403
 from src.services.task_handler_parts.registry import get_task_handler, register_task
+from src.services.data_sync.data_freshness_service import collect_derived_data_freshness
+
+
+@register_task("research.derived_freshness")
+def _research_derived_freshness_task(task_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    del payload
+    update_task_progress(task_id, stage="derived data freshness", progress_current=0, progress_total=1)
+    result = collect_derived_data_freshness()
+    update_task_progress(task_id, stage="derived data freshness done", progress_current=1, progress_total=1)
+    return result
 
 
 @register_task("portfolio.attribution_snapshot")

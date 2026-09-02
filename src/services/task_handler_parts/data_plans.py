@@ -68,9 +68,28 @@ def _plan_action_record(
         "error": outcome.public_summary,
     }
 
-def _raise_plan_failures(failures: list[ChildOutcome]) -> None:
+def _raise_plan_failures(failures: list[ChildOutcome], summary: dict[str, Any]) -> None:
     if failures:
-        raise ChildTaskFailed(failures[0], failed_count=len(failures))
+        child_outcomes = [
+            {
+                "action_id": item.get("action_id"),
+                "task_type": item.get("task_type"),
+                "ok": item.get("ok") is True,
+                "error": item.get("error"),
+            }
+            for item in summary.get("results") or []
+        ]
+        raise ChildTaskFailed(
+            failures[0],
+            failed_count=len(failures),
+            terminal_result={
+                "plan_status": summary.get("plan_status"),
+                "action_count": summary.get("action_count"),
+                "ok_count": summary.get("ok_count"),
+                "failed_count": summary.get("failed_count"),
+                "child_outcomes": child_outcomes,
+            },
+        )
 
 @register_task("data.historical_backfill_once")
 def _data_historical_backfill_once_task(task_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -144,7 +163,7 @@ def _data_historical_backfill_once_task(task_id: int, payload: dict[str, Any]) -
         "results": results,
         "note": "one-shot historical backfill; use scheduler only for future incrementals",
     }
-    _raise_plan_failures(failures)
+    _raise_plan_failures(failures, summary)
     return summary
 
 @register_task("data.catchup_once")
@@ -294,6 +313,6 @@ def _data_catchup_once_task(task_id: int, payload: dict[str, Any]) -> dict[str, 
         "plan": plan,
         "note": "recent catch-up uses dynamic local data boundaries; historical first-time backfill remains separate",
     }
-    _raise_plan_failures(failures)
+    _raise_plan_failures(failures, summary)
     return summary
 __all__ = ['_data_historical_backfill_once_task', '_data_catchup_once_task']

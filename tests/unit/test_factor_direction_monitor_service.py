@@ -6,6 +6,8 @@ import pytest
 
 from src.api import analytics_routes
 from src.services.factor import factor_direction_monitor_service as service
+from src.services.data_sync.task_handlers import get_task_handler
+from src.services.task_handler_parts import quant
 
 
 pytestmark = pytest.mark.unit
@@ -127,3 +129,48 @@ def test_fd4_latest_route_is_read_only_and_returns_404_when_missing(monkeypatch:
         analytics_routes.analytics_factor_direction_monitor_latest_api()
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == "factor direction monitor snapshot not found"
+
+
+def test_direction_monitor_task_keeps_insufficient_data_honest(monkeypatch: pytest.MonkeyPatch) -> None:
+    handler = get_task_handler("factor.direction_monitor")
+    assert handler is not None
+    monkeypatch.setattr(quant, "update_task_progress", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        quant,
+        "build_factor_direction_monitor_report",
+        lambda **_kwargs: {"status": "insufficient_data", "as_of": None, "missing": {"factor_returns": "missing"}},
+    )
+    monkeypatch.setattr(
+        quant,
+        "save_factor_direction_monitor_snapshot",
+        lambda **_kwargs: pytest.fail("insufficient report must not fabricate a persisted snapshot"),
+    )
+    result = handler(91, {})
+    assert result == {
+        "status": "insufficient_data",
+        "as_of": None,
+        "missing": {"factor_returns": "missing"},
+        "persisted": False,
+        "execution_status": "READ_ONLY_NOT_EXECUTABLE",
+    }
+
+
+def test_direction_monitor_task_persists_only_read_only_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    handler = get_task_handler("factor.direction_monitor")
+    assert handler is not None
+    monkeypatch.setattr(quant, "update_task_progress", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        quant,
+        "build_factor_direction_monitor_report",
+        lambda **_kwargs: {"status": "ok", "as_of": "2026-09-01", "missing": {}},
+    )
+    monkeypatch.setattr(
+        quant,
+        "save_factor_direction_monitor_snapshot",
+        lambda **_kwargs: {"id": 72, "execution_status": "READ_ONLY_NOT_EXECUTABLE"},
+    )
+    result = handler(92, {})
+    assert result["persisted"] is True
+    assert result["snapshot_id"] == 72
+    assert result["read_only"] is True
+    assert result["execution_status"] == "READ_ONLY_NOT_EXECUTABLE"

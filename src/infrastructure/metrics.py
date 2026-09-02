@@ -106,6 +106,7 @@ class MetricsRegistry:
         self._lock = threading.Lock()
         self._counters: dict[str, dict[tuple[str, ...], int]] = {}
         self._histograms: dict[str, dict[tuple[str, ...], _Histogram]] = {}
+        self._gauges: dict[str, dict[tuple[str, ...], float]] = {}
 
     def _bounded(self, name: str, family: dict[str, dict], labels: tuple[str, ...]) -> tuple[str, ...]:
         series = family.setdefault(name, {})
@@ -128,6 +129,11 @@ class MetricsRegistry:
                 hist = series[labels] = _Histogram()
             hist.observe(float(value_ms))
 
+    def gauge_set(self, name: str, labels: tuple[str, ...], value: float) -> None:
+        with self._lock:
+            labels = self._bounded(name, self._gauges, labels)
+            self._gauges[name][labels] = float(value)
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             counters = {
@@ -138,6 +144,10 @@ class MetricsRegistry:
                 name: [{"labels": list(labels), **hist.to_dict()} for labels, hist in series.items()]
                 for name, series in self._histograms.items()
             }
+            gauges = {
+                name: [{"labels": list(labels), "value": value} for labels, value in series.items()]
+                for name, series in self._gauges.items()
+            }
         return {
             "role": self.role,
             "pid": os.getpid(),
@@ -147,6 +157,7 @@ class MetricsRegistry:
             "scope_note": "进程生命周期内统计·重启清零·非持久时序",
             "counters": counters,
             "histograms": histograms,
+            "gauges": gauges,
         }
 
 
@@ -256,6 +267,29 @@ def record_cache_lookup(hit: bool) -> None:
     if ctx is not None:
         ctx["cache_hits" if hit else "cache_misses"] += 1
     _REGISTRY.counter_inc("cache_lookups", ("hit" if hit else "miss",))
+
+
+def record_scheduler_gate_decision(expected_task: str, decision: str, reason: str) -> None:
+    """Bounded scheduler decision metric; persistent audit lives in task_runs."""
+
+    _REGISTRY.counter_inc(
+        "scheduler_gate_decisions",
+        (str(expected_task), str(decision), str(reason)[:80]),
+    )
+
+
+def record_derived_data_freshness(
+    dataset: str,
+    *,
+    latest_ordinal: int | None,
+    row_count: int | None,
+) -> None:
+    """Publish cardinality/freshness gauges without manufacturing missing facts."""
+
+    status = "known" if latest_ordinal is not None and row_count is not None else "unknown"
+    labels = (str(dataset), status)
+    _REGISTRY.gauge_set("derived_data_latest_date_ordinal", labels, float(latest_ordinal or 0))
+    _REGISTRY.gauge_set("derived_data_row_count", labels, float(row_count or 0))
 
 
 # ---------------------------------------------------------------------------

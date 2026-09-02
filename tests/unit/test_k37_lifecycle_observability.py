@@ -783,7 +783,7 @@ def test_retention_config_safety_bounds_and_scheduler_registration(
     monkeypatch.setattr(jobs, "register_job", registered.append)
     names = jobs.register_default_jobs()
     target = next(job for job in registered if job.name == "lifecycle_retention")
-    assert len(registered) == len(names) == 50
+    assert len(registered) == len(names) == 52
     assert target.cron_hour == 4 and target.cron_minute == 40
     assert target.cron_weekdays == (0, 1, 2, 3, 4, 5, 6)
     assert target.skip_holidays is False

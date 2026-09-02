@@ -197,7 +197,7 @@ def test_scheduler_handler_passes_limits_and_failure_through(monkeypatch: pytest
         jobs.job_watchlist_verifying_recovery({})
 
 
-def test_scheduler_registers_all_days_ten_minute_recovery_and_real_count_50(
+def test_scheduler_registers_all_days_ten_minute_recovery_and_real_count_52(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registered: list[Any] = []
@@ -206,7 +206,7 @@ def test_scheduler_registers_all_days_ten_minute_recovery_and_real_count_50(
     names = jobs.register_default_jobs()
     target = next(job for job in registered if job.name == "watchlist_verifying_recovery")
 
-    assert len(registered) == len(names) == 50
+    assert len(registered) == len(names) == 52
     assert names.count("watchlist_verifying_recovery") == 1
     assert target.handler is jobs.job_watchlist_verifying_recovery
     assert target.interval_seconds == 10 * 60

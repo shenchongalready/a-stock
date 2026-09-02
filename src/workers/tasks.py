@@ -29,6 +29,7 @@ from src.infrastructure.tenant_context import (
 )
 from src.services.data_sync.task_handlers import get_task_handler
 from src.services.data_sync.task_error_service import capture_task_exception
+from src.services.data_sync.task_outcome_service import validate_task_result
 from src.services.data_sync.task_execution_policy import (
     QUEUE_ALERT,
     QUEUE_BACKFILL,
@@ -170,10 +171,11 @@ def _run_claimed_task(task_id: int, task: dict[str, Any], running: dict[str, Any
                 payload,
             )
             task_checkpoint("runner.complete")
-            if result.get("cancelled"):
+            if isinstance(result, dict) and result.get("cancelled"):
                 return get_task_run(task_id) or result
             if is_task_cancellation_requested(task_id):
                 return mark_task_cancelled(task_id, result={"reason": "cancelled during execution"}) or {}
+            validate_task_result(task_type, result)
             return mark_task_succeeded(task_id, result=result) or {}
         except TaskCancellationRequested as exc:
             return mark_task_cancelled(
@@ -210,10 +212,12 @@ def _handle_task_exception(task_id: int, task_type: str, exc: Exception) -> dict
         task_type=task_type,
         phase="execution",
     )
+    terminal_result = getattr(exc, "terminal_result", None)
     retry = mark_task_retry_queued(
         task_id,
         error_code=type(exc).__name__,
         error_summary=error_summary,
+        result=terminal_result if isinstance(terminal_result, dict) else None,
     )
     if retry is not None:
         try:
@@ -241,6 +245,7 @@ def _handle_task_exception(task_id: int, task_type: str, exc: Exception) -> dict
         task_id,
         error_code=type(exc).__name__,
         error_summary=error_summary,
+        result=terminal_result if isinstance(terminal_result, dict) else None,
         allow_queued=False,
     ) or {}
 

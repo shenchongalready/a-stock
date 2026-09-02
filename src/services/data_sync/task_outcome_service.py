@@ -23,6 +23,51 @@ from src.services.data_sync.task_error_service import (
 logger = logging.getLogger(__name__)
 
 _FAILURE_STATUSES = frozenset({"failed", "error", "partial", "unavailable"})
+_TERMINAL_FAILURE_STATUSES = frozenset({"failed", "error", "unavailable"})
+
+
+@dataclass(frozen=True)
+class TaskTerminalSchema:
+    """Closed terminal-result rules for one task class."""
+
+    name: str
+    require_ok_true: bool = False
+    require_complete_counts: bool = False
+    require_children_complete: bool = False
+    allowed_statuses: frozenset[str] = frozenset()
+
+
+_BASIC_SCHEMA = TaskTerminalSchema("basic")
+_BATCH_SCHEMA = TaskTerminalSchema("batch", require_complete_counts=True)
+_PIPELINE_SCHEMA = TaskTerminalSchema(
+    "pipeline",
+    require_ok_true=True,
+    require_children_complete=True,
+)
+_AVAILABILITY_SCHEMA = TaskTerminalSchema(
+    "read_only_availability",
+    allowed_statuses=frozenset({"ok", "partial", "insufficient_data"}),
+)
+
+TASK_TERMINAL_SCHEMAS: dict[str, TaskTerminalSchema] = {
+    "data.catchup_once": _BATCH_SCHEMA,
+    "data.historical_backfill_once": _BATCH_SCHEMA,
+    "factor.snapshot_backfill": _BATCH_SCHEMA,
+    "factor.history_backfill": _BATCH_SCHEMA,
+    "market.research_snapshot_pipeline": _PIPELINE_SCHEMA,
+    "event.postmarket_pipeline": _PIPELINE_SCHEMA,
+    "factor.direction_monitor": _AVAILABILITY_SCHEMA,
+    "research.derived_freshness": _AVAILABILITY_SCHEMA,
+}
+
+
+class TaskResultContractError(RuntimeError):
+    """Typed terminal error raised before a task can be marked succeeded."""
+
+    def __init__(self, task_type: str, reason: str) -> None:
+        self.task_type = str(task_type)
+        self.reason = str(reason)
+        super().__init__(f"task result contract failed: {self.reason}")
 
 
 class ChildOutcomeState(str, Enum):
@@ -54,16 +99,132 @@ class ChildOutcome:
 class ChildTaskFailed(RuntimeError, _TrustedTaskErrorReferenceCarrier):
     """Safe parent-facing exception for one or more failed child outcomes."""
 
-    def __init__(self, outcome: ChildOutcome, *, failed_count: int = 1) -> None:
+    def __init__(
+        self,
+        outcome: ChildOutcome,
+        *,
+        failed_count: int = 1,
+        terminal_result: Mapping[str, Any] | None = None,
+    ) -> None:
         if not outcome.failed:
             raise ValueError("ChildTaskFailed requires a failed outcome")
         self.outcome = outcome
         self.failed_count = max(int(failed_count), 1)
+        self.terminal_result = dict(terminal_result or {})
         super().__init__(outcome.public_summary or "A required child task failed.")
 
     @property
     def task_error_reference_id(self) -> str | None:
         return self.outcome.reference_id
+
+
+def validate_task_result(task_type: str, result: Any) -> Mapping[str, Any]:
+    """Validate a handler result before the runner publishes success.
+
+    Every task receives the closed explicit-failure checks. Aggregate classes
+    additionally prove count conservation, child completion, no residual
+    RUNNING units, and any self-declared required-artifact DoD.
+    """
+
+    schema = TASK_TERMINAL_SCHEMAS.get(str(task_type), _BASIC_SCHEMA)
+    if not isinstance(result, Mapping):
+        raise TaskResultContractError(task_type, "result_not_mapping")
+    if result.get("cancelled") is True:
+        raise TaskResultContractError(task_type, "cancelled_result_reached_success_boundary")
+    for field in ("ok", "success"):
+        if result.get(field) is False:
+            raise TaskResultContractError(task_type, f"{field}_false")
+    for field in ("failed", "failed_count"):
+        if _has_failure_value(result.get(field)):
+            raise TaskResultContractError(task_type, f"{field}_nonzero")
+
+    status = str(result.get("status") or "").strip().lower()
+    if status in _TERMINAL_FAILURE_STATUSES and status not in schema.allowed_statuses:
+        raise TaskResultContractError(task_type, f"status_{status}")
+    if schema.allowed_statuses and status and status not in schema.allowed_statuses:
+        raise TaskResultContractError(task_type, f"status_{status}_not_allowed")
+    if schema.require_ok_true and result.get("ok") is not True:
+        raise TaskResultContractError(task_type, "ok_true_required")
+
+    _validate_running_units(task_type, result)
+    _validate_required_artifacts(task_type, result)
+    _validate_complete_counts(task_type, result)
+    if schema.require_children_complete:
+        _validate_children(task_type, result)
+    return result
+
+
+def _validate_running_units(task_type: str, result: Mapping[str, Any]) -> None:
+    for field in ("running", "running_count"):
+        if _has_failure_value(result.get(field)):
+            raise TaskResultContractError(task_type, f"{field}_nonzero")
+    for field in ("status_counts", "unit_status_counts", "unit_counts", "counts"):
+        status_counts = result.get(field)
+        if not isinstance(status_counts, Mapping):
+            continue
+        running = status_counts.get("running")
+        if running is None:
+            running = status_counts.get("RUNNING")
+        if _has_failure_value(running):
+            raise TaskResultContractError(task_type, f"{field}_running_nonzero")
+
+
+def _validate_required_artifacts(task_type: str, result: Mapping[str, Any]) -> None:
+    artifacts = result.get("required_artifacts")
+    if artifacts is None:
+        return
+    if not isinstance(artifacts, Mapping):
+        raise TaskResultContractError(task_type, "required_artifacts_not_mapping")
+    for name, evidence in artifacts.items():
+        present = evidence
+        if isinstance(evidence, Mapping):
+            present = evidence.get("present")
+            if evidence.get("required") is False:
+                continue
+        if present is not True:
+            raise TaskResultContractError(task_type, f"required_artifact_missing:{name}")
+
+
+def _validate_complete_counts(task_type: str, result: Mapping[str, Any]) -> None:
+    pairs = (
+        ("planned", "processed"),
+        ("planned_count", "processed_count"),
+        ("ts_code_count", "processed_count"),
+    )
+    for planned_key, processed_key in pairs:
+        if planned_key in result and processed_key in result:
+            planned = _exact_nonnegative_int(result.get(planned_key))
+            processed = _exact_nonnegative_int(result.get(processed_key))
+            if planned is None or processed is None or planned != processed:
+                raise TaskResultContractError(
+                    task_type,
+                    f"count_mismatch:{planned_key}={result.get(planned_key)!r}:"
+                    f"{processed_key}={result.get(processed_key)!r}",
+                )
+    if "action_count" in result:
+        planned = _exact_nonnegative_int(result.get("action_count"))
+        ok_count = _exact_nonnegative_int(result.get("ok_count"))
+        failed_count = _exact_nonnegative_int(result.get("failed_count"))
+        if None in (planned, ok_count, failed_count) or planned != ok_count + failed_count:
+            raise TaskResultContractError(task_type, "action_count_not_accounted")
+
+
+def _validate_children(task_type: str, result: Mapping[str, Any]) -> None:
+    children = result.get("results")
+    expected = _exact_nonnegative_int(result.get("step_count"))
+    if expected is None or not isinstance(children, list) or len(children) != expected:
+        raise TaskResultContractError(task_type, "pipeline_step_count_mismatch")
+    for index, child in enumerate(children):
+        if not isinstance(child, Mapping) or child.get("ok") is not True:
+            raise TaskResultContractError(task_type, f"pipeline_child_failed:{index}")
+
+
+def _exact_nonnegative_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return value
+    return None
 
 
 def classify_child_result(
@@ -290,9 +451,13 @@ __all__ = [
     "ChildOutcome",
     "ChildOutcomeState",
     "ChildTaskFailed",
+    "TASK_TERMINAL_SCHEMAS",
+    "TaskResultContractError",
+    "TaskTerminalSchema",
     "child_exception_outcome",
     "classify_child_result",
     "is_never_dispatched_failure",
     "missing_child_handler_outcome",
     "reset_never_dispatched_failure",
+    "validate_task_result",
 ]

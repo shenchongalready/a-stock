@@ -34,15 +34,15 @@ from src.services.data_sync.task_handlers import known_task_types
 pytestmark = pytest.mark.unit
 
 
-def test_all_56_registered_task_types_have_queue_and_timeout_policy() -> None:
-    assert len(known_task_types()) == 56
+def test_all_58_registered_task_types_have_queue_and_timeout_policy() -> None:
+    assert len(known_task_types()) == 58
     assert set(TASK_EXECUTION_POLICY) == set(known_task_types())
     assert Counter(policy.queue_name for policy in TASK_EXECUTION_POLICY.values()) == {
         "interactive": 8,
         "alert": 2,
         "ingest": 7,
         "llm": 4,
-        "backfill": 33,
+        "backfill": 35,
         "default": 2,
     }
     assert QUEUE_STATEMENT_TIMEOUT_MS == {

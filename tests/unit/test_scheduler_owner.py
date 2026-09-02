@@ -739,9 +739,9 @@ def test_default_job_registration_shape_tracks_k27_calendar_schedule(monkeypatch
         )
     encoded = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
-    # K-37 adds one daily bounded lifecycle-retention observer/cleanup job.
-    assert len(rows) == 50
-    assert hashlib.sha256(encoded).hexdigest() == "ba48f64da54db1500ee3cdfeae1f352e0de91114bdf5b8abe8a8a551feb57fb1"
+    # Issue #11 adds read-only factor-direction and derived-freshness jobs.
+    assert len(rows) == 52
+    assert hashlib.sha256(encoded).hexdigest() == "63ca3482a57346c30dbe50dc1296a9c925ee1c157a6b7a07fff880290bafc48b"
     assert all(job.misfire_grace_seconds == 6 * 3600 for job in scheduler._state.jobs.values())
 
 

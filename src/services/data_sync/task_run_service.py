@@ -319,6 +319,7 @@ def mark_task_retry_queued(
     *,
     error_code: str,
     error_summary: str,
+    result: dict[str, Any] | None = None,
     execution_token: str | None = None,
 ) -> dict[str, Any] | None:
     if _execution_write_is_blocked():
@@ -335,6 +336,7 @@ def mark_task_retry_queued(
             current_stage = 'retry queued',
             error_code = :error_code,
             error_summary = :error_summary,
+            result = CAST(:result AS jsonb),
             scheduled_at = now() + (retry_delay_seconds * INTERVAL '1 second'),
             deadline_at = NULL,
             last_heartbeat_at = NULL,
@@ -354,6 +356,7 @@ def mark_task_retry_queued(
             "status": TASK_STATUS_QUEUED,
             "error_code": error_code[:80],
             "error_summary": public_error_summary,
+            "result": _jsonb(result),
             "execution_token": resolved_token,
         },
     )
