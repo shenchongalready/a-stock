@@ -520,10 +520,17 @@ def recompute_factor_snapshots_for_universe(
         "workload_fingerprint": workload_fingerprint,
         "checkpoint": saved_checkpoint,
         "required_artifacts": {
-            "long_rows": {"required": bool(codes), "present": not codes or total_timescale_synced > 0},
+            "long_rows": {
+                "required": bool(codes),
+                "present": not codes or total_timescale_synced >= len(codes),
+                "actual": total_timescale_synced,
+                "minimum": len(codes),
+            },
             "snapshot_documents": {
                 "required": bool(codes) and not include_external,
                 "present": include_external or documents_written == completed_count,
+                "actual": documents_written,
+                "minimum": 0 if include_external else len(codes),
             },
         },
         "note": "current full-universe factor snapshots recomputed from latest local inputs; not historical as-of replay",

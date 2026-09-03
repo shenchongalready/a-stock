@@ -309,6 +309,34 @@ def test_c2_daily_unit_uses_staged_bounded_context(monkeypatch: pytest.MonkeyPat
 
     ok_units: list[tuple[int, int, int, dict[str, object] | None]] = []
 
+    monkeypatch.setattr(
+        rms_compute.risk_model_repository,
+        "risk_model_daily_input_snapshot",
+        lambda day: {
+            "trade_date": day.isoformat(),
+            "fingerprint": "inputs-v1",
+            "dependencies": {
+                "ts_daily_quotes": {"row_count": 5},
+                "ts_daily_basic": {"row_count": 5},
+                "ts_adj_factors": {"row_count": 5},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        rms_compute.risk_model_repository,
+        "risk_model_daily_output_counts",
+        lambda _day: {
+            "factor_exposures": 7,
+            "exposure_universe": 5,
+            "factor_returns": 3,
+            "factor_covariance": 2,
+            "specific_returns": 4,
+            "specific_return_universe": 4,
+            "specific_risk": 6,
+            "specific_risk_universe": 5,
+        },
+    )
+
     monkeypatch.setattr(rms_compute, "_cached_bulk_exposure_results", lambda dates: {})
     monkeypatch.setattr(
         rms_compute,

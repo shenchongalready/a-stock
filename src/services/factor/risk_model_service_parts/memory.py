@@ -79,7 +79,13 @@ def process_memory_snapshot(*, stage: str, event: str) -> dict[str, Any]:
 class RiskModelUnitCheckpoint:
     """Own one RUNNING unit checkpoint, fenced by task id and attempt."""
 
-    def __init__(self, unit: Mapping[str, Any], trade_date: date) -> None:
+    def __init__(
+        self,
+        unit: Mapping[str, Any],
+        trade_date: date,
+        *,
+        input_snapshot: Mapping[str, Any],
+    ) -> None:
         self.unit_id = int(unit["id"])
         self.task_run_id = int(unit["task_run_id"]) if unit.get("task_run_id") is not None else None
         self.attempt_count = int(unit.get("attempt_count") or 0)
@@ -87,11 +93,18 @@ class RiskModelUnitCheckpoint:
         fingerprint = workload_fingerprint(trade_date)
         metadata = unit.get("metadata") if isinstance(unit.get("metadata"), Mapping) else {}
         saved = metadata.get("risk_model_checkpoint") if isinstance(metadata, Mapping) else None
+        current_input = dict(input_snapshot)
+        current_input_fingerprint = str(current_input.get("fingerprint") or "")
+        saved_input_fingerprint = (
+            str(saved.get("input_fingerprint") or "") if isinstance(saved, Mapping) else ""
+        )
         if (
             isinstance(saved, Mapping)
             and saved.get("version") == CHECKPOINT_VERSION
             and saved.get("workload_fingerprint") == fingerprint
             and saved.get("trade_date") == trade_date.isoformat()
+            and saved_input_fingerprint == current_input_fingerprint
+            and bool(current_input_fingerprint)
         ):
             self.checkpoint = dict(saved)
             self.checkpoint["completed_stages"] = [
@@ -104,12 +117,21 @@ class RiskModelUnitCheckpoint:
                 "version": CHECKPOINT_VERSION,
                 "workload_fingerprint": fingerprint,
                 "trade_date": trade_date.isoformat(),
+                "input_fingerprint": current_input_fingerprint,
+                "input_snapshot": current_input,
                 "completed_stages": [],
                 "snapshots": [],
                 "artifacts": {},
                 "status": "running",
                 "memory_floor_bytes": int(cfg.RISK_MODEL_DAILY_MEMORY_FLOOR_MB) * 1024 * 1024,
             }
+            if isinstance(saved, Mapping):
+                self.checkpoint["invalidation"] = {
+                    "reason": "input_changed",
+                    "previous_input_fingerprint": saved_input_fingerprint or None,
+                    "current_input_fingerprint": current_input_fingerprint,
+                    "invalidated_stages": list(DAILY_STAGES),
+                }
 
     @property
     def completed_stages(self) -> set[str]:
@@ -145,6 +167,8 @@ class RiskModelUnitCheckpoint:
         self.checkpoint["active_stage"] = None
         if reason:
             self.checkpoint["terminal_reason"] = str(reason)[:500]
+        else:
+            self.checkpoint.pop("terminal_reason", None)
         return {"risk_model_checkpoint": self.checkpoint}
 
     def _snapshot(self, *, stage: str, event: str) -> dict[str, Any]:

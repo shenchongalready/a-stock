@@ -36,6 +36,20 @@ from src.services.factor.risk_model_vra_service import apply_vra_to_factor_covar
 RISK_MODEL_DAILY_GROUP = "risk-model:daily"
 RISK_MODEL_FACTOR_RETURN_HISTORY_DAYS = 420
 RISK_MODEL_SPECIFIC_RETURN_HISTORY_DAYS = 140
+RISK_MODEL_UNIVERSE_FLOOR_RATIO = 0.90
+
+
+class RiskModelOutputContractError(RuntimeError):
+    """Typed failure raised before an incomplete daily unit can be marked OK."""
+
+    def __init__(self, code: str, artifact: str, actual: int, minimum: int) -> None:
+        self.code = str(code)
+        self.artifact = str(artifact)
+        self.actual = int(actual)
+        self.minimum = int(minimum)
+        super().__init__(
+            f"{self.code}: {self.artifact} has {self.actual} rows; minimum is {self.minimum}"
+        )
 
 
 def assemble_estimation_panel(
@@ -137,6 +151,7 @@ def run_risk_model_daily_backfill(
         "ok": sum(1 for item in results if item.get("ok")),
         "failed": sum(1 for item in results if not item.get("ok")),
         "unit_counts": _target_unit_status_counts(target_dates),
+        "required_artifacts": _aggregate_daily_output_contracts(results),
         "results": results,
     }
 
@@ -557,7 +572,8 @@ def _process_daily_unit(
     if trade_date is None:
         mark_unit_failed(unit_id, error_code="INVALID_DATE", error_summary="missing trade_date")
         return {"unit_id": unit_id, "ok": False, "error": "missing trade_date"}
-    checkpoint = RiskModelUnitCheckpoint(unit, trade_date)
+    input_snapshot = risk_model_repository.risk_model_daily_input_snapshot(trade_date)
+    checkpoint = RiskModelUnitCheckpoint(unit, trade_date, input_snapshot=input_snapshot)
     try:
         if cancel_check and cancel_check():
             raise RuntimeError("risk model daily backfill cancelled")
@@ -612,6 +628,10 @@ def _process_daily_unit(
         returns = artifacts.get("factor_returns") or {}
         covariance = artifacts.get("factor_covariance") or {}
         specific = artifacts.get("specific_risk") or {}
+        output_contract = _validate_daily_output_contract(
+            trade_date,
+            input_snapshot=input_snapshot,
+        )
         rows_written = int(exposures.get("rows_written") or 0)
         rows_written += int(returns.get("rows_written") or 0)
         rows_written += int(returns.get("specific_returns_written") or 0)
@@ -641,14 +661,16 @@ def _process_daily_unit(
             "trade_date": trade_date.isoformat(),
             "ok": True,
             "rows_written": rows_written,
+            "required_artifacts": output_contract,
             "checkpoint": checkpoint.checkpoint,
         }
     except Exception as exc:  # noqa: BLE001 - checkpoint unit records failure and continues
-        error_code = (
-            "RISK_MODEL_MEMORY_SOFT_LIMIT"
-            if isinstance(exc, RiskModelMemoryLimitExceeded)
-            else exc.__class__.__name__[:80]
-        )
+        if isinstance(exc, RiskModelMemoryLimitExceeded):
+            error_code = "RISK_MODEL_MEMORY_SOFT_LIMIT"
+        elif isinstance(exc, RiskModelOutputContractError):
+            error_code = exc.code
+        else:
+            error_code = exc.__class__.__name__[:80]
         metadata = checkpoint.terminal_metadata(status="aborted", reason=str(exc))
         metadata["trade_date"] = trade_date.isoformat()
         task_run_id = unit.get("task_run_id")
@@ -676,6 +698,68 @@ def _process_daily_unit(
             "error_code": error_code,
             "checkpoint": checkpoint.checkpoint,
         }
+
+
+def _validate_daily_output_contract(
+    trade_date: date,
+    *,
+    input_snapshot: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    dependencies = input_snapshot.get("dependencies") or {}
+    source_counts = [
+        int((dependencies.get(table_name) or {}).get("row_count") or 0)
+        for table_name in ("ts_daily_quotes", "ts_daily_basic", "ts_adj_factors")
+    ]
+    positive_source_counts = [count for count in source_counts if count > 0]
+    universe_floor = max(
+        1,
+        int(min(positive_source_counts) * RISK_MODEL_UNIVERSE_FLOOR_RATIO)
+        if positive_source_counts
+        else 1,
+    )
+    counts = risk_model_repository.risk_model_daily_output_counts(trade_date)
+    minimums = {
+        "factor_exposures": universe_floor,
+        "exposure_universe": universe_floor,
+        "factor_returns": 1,
+        "factor_covariance": 1,
+        "specific_returns": universe_floor,
+        "specific_return_universe": universe_floor,
+        "specific_risk": universe_floor,
+        "specific_risk_universe": universe_floor,
+    }
+    evidence: dict[str, dict[str, Any]] = {}
+    for artifact, minimum in minimums.items():
+        actual = int(counts.get(artifact) or 0)
+        evidence[artifact] = {
+            "required": True,
+            "present": actual >= minimum,
+            "actual": actual,
+            "minimum": minimum,
+        }
+        if actual < minimum:
+            code = "output_empty" if actual == 0 else "output_below_floor"
+            raise RiskModelOutputContractError(code, artifact, actual, minimum)
+    return evidence
+
+
+def _aggregate_daily_output_contracts(
+    results: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    aggregated: dict[str, dict[str, Any]] = {}
+    for result in results:
+        if result.get("ok") is not True:
+            continue
+        artifacts = result.get("required_artifacts") or {}
+        for name, evidence in artifacts.items():
+            current = aggregated.setdefault(
+                str(name),
+                {"required": True, "present": True, "actual": 0, "minimum": 0},
+            )
+            current["actual"] += int(evidence.get("actual") or 0)
+            current["minimum"] += int(evidence.get("minimum") or 0)
+            current["present"] = bool(current["present"] and evidence.get("present") is True)
+    return aggregated
 
 
 

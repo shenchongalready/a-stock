@@ -19,6 +19,45 @@ from src.services.factor.risk_model_service_parts import memory as rms_memory
 TARGET = date(2026, 9, 2)
 
 
+def _input_snapshot(*, basic_rows: int = 5_523, fingerprint: str = "input-v1") -> dict:
+    return {
+        "trade_date": TARGET.isoformat(),
+        "fingerprint": fingerprint,
+        "dependencies": {
+            "ts_daily_quotes": {"row_count": 5_523},
+            "ts_daily_basic": {"row_count": basic_rows},
+            "ts_adj_factors": {"row_count": 5_546},
+        },
+    }
+
+
+def _complete_output_counts(*, exposures: int = 5_300) -> dict[str, int]:
+    return {
+        "factor_exposures": exposures * 8,
+        "exposure_universe": exposures,
+        "factor_returns": 41,
+        "factor_covariance": 1_764,
+        "specific_returns": exposures,
+        "specific_return_universe": exposures,
+        "specific_risk": exposures,
+        "specific_risk_universe": exposures,
+    }
+
+
+@pytest.fixture(autouse=True)
+def _daily_contract_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        rms_compute.risk_model_repository,
+        "risk_model_daily_input_snapshot",
+        lambda _trade_date: _input_snapshot(),
+    )
+    monkeypatch.setattr(
+        rms_compute.risk_model_repository,
+        "risk_model_daily_output_counts",
+        lambda _trade_date: _complete_output_counts(),
+    )
+
+
 def _memory_snapshot(*, stage: str, event: str, over: bool = False) -> dict[str, object]:
     return {
         "captured_at": "2026-09-02T12:00:00+00:00",
@@ -55,6 +94,7 @@ def test_stage_memory_is_persisted_with_process_and_cgroup_evidence(
     checkpoint = rms_memory.RiskModelUnitCheckpoint(
         {"id": 2617491, "task_run_id": 13557, "attempt_count": 2, "metadata": {}},
         TARGET,
+        input_snapshot=_input_snapshot(),
     )
 
     checkpoint.stage_start("factor_covariance")
@@ -66,6 +106,37 @@ def test_stage_memory_is_persisted_with_process_and_cgroup_evidence(
     assert saved["last_memory"]["vm_hwm_bytes"] == 710_000_000
     assert saved["last_memory"]["cgroup_memory_current_bytes"] == 800_000_000
     assert saved["last_memory"]["cgroup_memory_events"] == {"oom": 0, "oom_kill": 0}
+
+
+def test_target_day_input_snapshot_changes_on_any_dependency_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    versions = {
+        "ts_daily_quotes": [5_523, "quotes-v1", "quotes-hash"],
+        "ts_daily_basic": [0, None, "empty-hash"],
+        "ts_adj_factors": [5_546, "adj-v1", "adj-hash"],
+    }
+
+    def fake_fetch_all(sql, params):
+        assert params == {"trade_date": TARGET}
+        table_name = next(name for name in versions if f"FROM {name} " in str(sql))
+        count, batch, content_hash = versions[table_name]
+        return [
+            {
+                "row_count": count,
+                "max_ingest_batch_id": batch,
+                "content_hash": content_hash,
+            }
+        ]
+
+    monkeypatch.setattr(estimation_panel, "fetch_all", fake_fetch_all)
+    before = estimation_panel.risk_model_daily_input_snapshot(TARGET)
+    versions["ts_daily_basic"] = [5_523, "basic-v2", "basic-hash"]
+    after = estimation_panel.risk_model_daily_input_snapshot(TARGET)
+
+    assert before["dependencies"]["ts_daily_basic"]["row_count"] == 0
+    assert after["dependencies"]["ts_daily_basic"]["row_count"] == 5_523
+    assert before["fingerprint"] != after["fingerprint"]
 
 
 def test_soft_limit_abort_checkpoints_and_terminalizes_unit(
@@ -113,6 +184,8 @@ def test_checkpoint_resume_skips_completed_stages_and_is_idempotent(
         "version": rms_memory.CHECKPOINT_VERSION,
         "workload_fingerprint": rms_memory.workload_fingerprint(TARGET),
         "trade_date": TARGET.isoformat(),
+        "input_fingerprint": "input-v1",
+        "input_snapshot": _input_snapshot(),
         "completed_stages": ["exposures", "factor_returns"],
         "snapshots": [],
         "artifacts": {
@@ -169,6 +242,122 @@ def test_checkpoint_resume_skips_completed_stages_and_is_idempotent(
     assert result["rows_written"] == 22
     assert result["checkpoint"]["completed_stages"] == list(rms_memory.DAILY_STAGES)
     assert terminal[0]["metadata"]["risk_model_checkpoint"]["status"] == "completed"
+
+
+def test_input_fingerprint_change_invalidates_checkpoint_and_recomputes_from_exposures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    saved = {
+        "version": rms_memory.CHECKPOINT_VERSION,
+        "workload_fingerprint": rms_memory.workload_fingerprint(TARGET),
+        "trade_date": TARGET.isoformat(),
+        "input_fingerprint": "before-basic-backfill",
+        "input_snapshot": _input_snapshot(basic_rows=0, fingerprint="before-basic-backfill"),
+        "completed_stages": list(rms_memory.DAILY_STAGES),
+        "snapshots": [],
+        "artifacts": {},
+        "status": "completed",
+    }
+    monkeypatch.setattr(
+        rms_compute,
+        "_cached_bulk_exposure_results",
+        lambda *_args, **_kwargs: calls.append("exposures") or {TARGET: {"rows": 5_300}},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "persist_factor_returns",
+        lambda *_args, **_kwargs: calls.append("factor_returns") or {"rows_written": 41},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "persist_factor_covariance_forecast",
+        lambda *_args, **_kwargs: calls.append("factor_covariance") or {"covariance_written": 1_764},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "persist_specific_risk_chunked",
+        lambda *_args, **_kwargs: calls.append("specific_risk") or {"specific_written": 5_300},
+    )
+    monkeypatch.setattr(rms_memory, "checkpoint_running_unit", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(
+        rms_compute,
+        "mark_unit_ok_fenced",
+        lambda unit_id, **kwargs: {"id": unit_id},
+    )
+
+    result = risk_model_service._process_daily_unit(
+        {
+            "id": 2627501,
+            "task_run_id": 13661,
+            "attempt_count": 3,
+            "window_start": TARGET,
+            "metadata": {"risk_model_checkpoint": saved},
+        }
+    )
+
+    assert result["ok"] is True
+    assert calls == list(rms_memory.DAILY_STAGES)
+    assert result["checkpoint"]["invalidation"]["reason"] == "input_changed"
+    assert result["checkpoint"]["input_fingerprint"] == "input-v1"
+
+
+@pytest.mark.parametrize(
+    ("exposures", "expected_code"),
+    [(0, "output_empty"), (100, "output_below_floor")],
+)
+def test_output_contract_failure_keeps_unit_non_ok(
+    monkeypatch: pytest.MonkeyPatch,
+    exposures: int,
+    expected_code: str,
+) -> None:
+    failed: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        rms_compute.risk_model_repository,
+        "risk_model_daily_output_counts",
+        lambda _trade_date: _complete_output_counts(exposures=exposures),
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "_cached_bulk_exposure_results",
+        lambda *_args, **_kwargs: {TARGET: {"rows": exposures}},
+    )
+    monkeypatch.setattr(rms_compute, "persist_factor_returns", lambda *_args: {"rows_written": 41})
+    monkeypatch.setattr(
+        rms_compute,
+        "persist_factor_covariance_forecast",
+        lambda *_args: {"covariance_written": 1_764},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "persist_specific_risk_chunked",
+        lambda *_args, **_kwargs: {"specific_written": exposures},
+    )
+    monkeypatch.setattr(rms_memory, "checkpoint_running_unit", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(
+        rms_compute,
+        "mark_unit_failed_fenced",
+        lambda unit_id, **kwargs: failed.append({"unit_id": unit_id, **kwargs}) or {},
+    )
+    monkeypatch.setattr(
+        rms_compute,
+        "mark_unit_ok_fenced",
+        lambda *_args, **_kwargs: pytest.fail("incomplete output must not be marked OK"),
+    )
+
+    result = risk_model_service._process_daily_unit(
+        {
+            "id": 2627501,
+            "task_run_id": 13661,
+            "attempt_count": 3,
+            "window_start": TARGET,
+            "metadata": {},
+        }
+    )
+
+    assert result["ok"] is False
+    assert result["error_code"] == expected_code
+    assert failed[0]["error_code"] == expected_code
 
 
 def test_expired_same_task_target_is_reclaimed_without_group_wide_update(

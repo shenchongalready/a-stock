@@ -186,6 +186,20 @@ def _validate_required_artifacts(task_type: str, result: Mapping[str, Any]) -> N
             present = evidence.get("present")
             if evidence.get("required") is False:
                 continue
+            if "minimum" in evidence or "actual" in evidence:
+                minimum = _exact_nonnegative_int(evidence.get("minimum"))
+                actual = _exact_nonnegative_int(evidence.get("actual"))
+                if minimum is None or actual is None:
+                    raise TaskResultContractError(
+                        task_type,
+                        f"required_artifact_floor_invalid:{name}",
+                    )
+                if actual < minimum:
+                    reason = "output_empty" if actual == 0 else "output_below_floor"
+                    raise TaskResultContractError(
+                        task_type,
+                        f"{reason}:{name}:actual={actual}:minimum={minimum}",
+                    )
         if present is not True:
             raise TaskResultContractError(task_type, f"required_artifact_missing:{name}")
 

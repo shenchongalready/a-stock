@@ -1,6 +1,7 @@
 """risk_model_repository 拆分 · 估值面板/单元/日历（BulkEstimationPanelStore + load_estimation_panel_* + 交易日历 + claim units）（GOD-FILE-SPLIT-001 B1、纯移零逻辑改）。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from bisect import bisect_right
@@ -17,6 +18,90 @@ from src.repositories import pit_data_repository
 from src.quant.fundamental_ttm import FUNDAMENTAL_PERIOD_LIMIT
 from src.utils.coercion import to_float
 from src.repositories.risk_model_repository_parts.helpers import *  # noqa: F401,F403
+
+
+_DAILY_INPUT_TABLES = ("ts_daily_quotes", "ts_daily_basic", "ts_adj_factors")
+
+
+def risk_model_daily_input_snapshot(trade_date: date) -> dict[str, Any]:
+    """Return a deterministic version of the target-day market inputs.
+
+    The source hypertables predate ``updated_at``.  ``ingest_batch_id`` is the
+    equivalent writer version, while the ordered content hash detects an
+    in-place correction that reuses a batch id.
+    """
+
+    dependencies: dict[str, dict[str, Any]] = {}
+    for table_name in _DAILY_INPUT_TABLES:
+        row = fetch_all(
+            f"""
+            SELECT
+                COUNT(*)::bigint AS row_count,
+                MAX(ingest_batch_id) AS max_ingest_batch_id,
+                md5(COALESCE(
+                    string_agg(md5(to_jsonb(source_row)::text), '' ORDER BY source_row.ts_code),
+                    ''
+                )) AS content_hash
+            FROM {table_name} AS source_row
+            WHERE trade_date = :trade_date
+            """,
+            {"trade_date": trade_date},
+        )
+        evidence = row[0] if row else {}
+        dependencies[table_name] = {
+            "row_count": int(evidence.get("row_count") or 0),
+            "max_ingest_batch_id": evidence.get("max_ingest_batch_id"),
+            "content_hash": str(
+                evidence.get("content_hash") or hashlib.md5(b"").hexdigest()
+            ),
+        }
+    canonical = json.dumps(
+        dependencies,
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return {
+        "trade_date": trade_date.isoformat(),
+        "dependencies": dependencies,
+        "fingerprint": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+    }
+
+
+def risk_model_daily_output_counts(trade_date: date) -> dict[str, int]:
+    """Read exact persisted output counts used by the daily success contract."""
+
+    rows = fetch_all(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM factor_exposures WHERE trade_date = :trade_date) AS factor_exposures,
+            (SELECT COUNT(DISTINCT ts_code) FROM factor_exposures WHERE trade_date = :trade_date)
+                AS exposure_universe,
+            (SELECT COUNT(*) FROM factor_returns WHERE trade_date = :trade_date) AS factor_returns,
+            (SELECT COUNT(*) FROM factor_covariance WHERE trade_date = :trade_date) AS factor_covariance,
+            (SELECT COUNT(*) FROM specific_returns WHERE trade_date = :trade_date) AS specific_returns,
+            (SELECT COUNT(DISTINCT ts_code) FROM specific_returns WHERE trade_date = :trade_date)
+                AS specific_return_universe,
+            (SELECT COUNT(*) FROM specific_risk WHERE trade_date = :trade_date) AS specific_risk,
+            (SELECT COUNT(DISTINCT ts_code) FROM specific_risk WHERE trade_date = :trade_date)
+                AS specific_risk_universe
+        """,
+        {"trade_date": trade_date},
+    )
+    row = rows[0] if rows else {}
+    return {
+        key: int(row.get(key) or 0)
+        for key in (
+            "factor_exposures",
+            "exposure_universe",
+            "factor_returns",
+            "factor_covariance",
+            "specific_returns",
+            "specific_return_universe",
+            "specific_risk",
+            "specific_risk_universe",
+        )
+    }
 
 
 def _canonical_anchor_period(as_of: date, *row_sets: list[dict[str, Any]]) -> date | None:

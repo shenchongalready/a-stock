@@ -74,6 +74,32 @@ def test_terminal_contract_accepts_complete_batch_and_honest_availability() -> N
     assert validate_task_result("factor.direction_monitor", insufficient) is insufficient
 
 
+@pytest.mark.parametrize(
+    ("actual", "reason"),
+    [(0, "output_empty"), (12, "output_below_floor")],
+)
+def test_required_artifact_floor_is_a_typed_success_boundary(
+    actual: int,
+    reason: str,
+) -> None:
+    with pytest.raises(TaskResultContractError, match=reason) as exc_info:
+        validate_task_result(
+            "factor.snapshot_backfill",
+            {
+                "required_artifacts": {
+                    "snapshot_documents": {
+                        "required": True,
+                        "present": False,
+                        "actual": actual,
+                        "minimum": 100,
+                    }
+                }
+            },
+        )
+
+    assert exc_info.value.reason.startswith(f"{reason}:snapshot_documents:")
+
+
 def test_runner_projects_typed_contract_error_to_failed_path(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, Any] = {}
     monkeypatch.setattr(tasks, "_run_handler_with_tenant_context", lambda *_args: {"ok": False})

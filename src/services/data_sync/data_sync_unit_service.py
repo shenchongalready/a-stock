@@ -193,6 +193,10 @@ class StaleUnitRecoveryError(RuntimeError):
     """Raised when an exact stale-unit recovery set is not safe to apply."""
 
 
+class FalseSuccessRecoveryError(RuntimeError):
+    """Raised when an exact false-success task/unit pair is not safe to change."""
+
+
 class UnitOwnershipLostError(RuntimeError):
     """Raised when a stale unit owner attempts to checkpoint or finalize."""
 
@@ -294,6 +298,172 @@ def mark_running_units_stale(
         {"unit_id": unit_id, "before": by_id[unit_id], "after": after_by_id[unit_id]}
         for unit_id in normalized
     ]
+
+
+def invalidate_false_success_task_unit(
+    *,
+    task_id: int,
+    unit_id: int,
+    group_key: str = "risk-model:daily",
+) -> dict[str, Any]:
+    """Invalidate one approved checkpoint and revert its false success.
+
+    Both rows are locked and changed in one transaction.  Exact task/unit
+    ownership, group, and terminal states are mandatory; business outputs are
+    deliberately untouched.
+    """
+
+    normalized_task_id = int(task_id)
+    normalized_unit_id = int(unit_id)
+    if normalized_task_id <= 0 or normalized_unit_id <= 0:
+        raise ValueError("task_id and unit_id must be positive")
+    if not str(group_key).strip():
+        raise ValueError("group_key is required")
+    params = {
+        "task_id": normalized_task_id,
+        "unit_id": normalized_unit_id,
+        "group_key": str(group_key),
+    }
+    state_sql = """
+        SELECT
+            jsonb_build_object(
+                'id', task_row.id,
+                'task_type', task_row.task_type,
+                'idempotency_key', task_row.idempotency_key,
+                'status', task_row.status,
+                'current_stage', task_row.current_stage,
+                'error_code', task_row.error_code,
+                'error_summary', task_row.error_summary,
+                'started_at', task_row.started_at,
+                'finished_at', task_row.finished_at,
+                'updated_at', task_row.updated_at
+            ) AS task,
+            jsonb_build_object(
+                'id', unit_row.id,
+                'task_run_id', unit_row.task_run_id,
+                'group_key', unit_row.group_key,
+                'dataset', unit_row.dataset,
+                'window_start', unit_row.window_start,
+                'window_end', unit_row.window_end,
+                'status', unit_row.status,
+                'attempt_count', unit_row.attempt_count,
+                'max_attempts', unit_row.max_attempts,
+                'rows_fetched', unit_row.rows_fetched,
+                'rows_written', unit_row.rows_written,
+                'error_code', unit_row.error_code,
+                'error_summary', unit_row.error_summary,
+                'metadata', unit_row.metadata,
+                'locked_at', unit_row.locked_at,
+                'heartbeat_at', unit_row.heartbeat_at,
+                'started_at', unit_row.started_at,
+                'finished_at', unit_row.finished_at,
+                'updated_at', unit_row.updated_at
+            ) AS unit
+        FROM task_runs AS task_row
+        JOIN data_sync_units AS unit_row
+          ON unit_row.task_run_id = task_row.id
+        WHERE task_row.id = :task_id
+          AND unit_row.id = :unit_id
+        FOR UPDATE OF task_row, unit_row
+    """
+    with session_scope() as session:
+        before_result = session.execute(text(state_sql), params).mappings()
+        before_rows = [dict(row) for row in before_result]
+        if len(before_rows) != 1:
+            raise FalseSuccessRecoveryError("exact task/unit pair not found")
+        before = before_rows[0]
+        task_before = dict(before["task"])
+        unit_before = dict(before["unit"])
+        blockers: list[str] = []
+        if str(task_before.get("status")) != "succeeded":
+            blockers.append("task_not_succeeded")
+        if str(unit_before.get("status")) != UNIT_OK:
+            blockers.append("unit_not_ok")
+        if str(unit_before.get("group_key")) != str(group_key):
+            blockers.append("wrong_group")
+        if blockers:
+            raise FalseSuccessRecoveryError(
+                f"exact task/unit pair rejected: {','.join(blockers)}"
+            )
+
+        session.execute(
+            text(
+                """
+                UPDATE data_sync_units
+                SET status = 'FAILED',
+                    error_code = 'FALSE_SUCCESS_INPUT_STALE',
+                    error_summary = 'false_success_input_stale',
+                    locked_at = NULL,
+                    heartbeat_at = NULL,
+                    finished_at = now(),
+                    metadata = (COALESCE(metadata, '{}'::jsonb) - 'risk_model_checkpoint')
+                        || jsonb_build_object(
+                            'risk_model_checkpoint_invalidation',
+                            jsonb_build_object(
+                                'reason', 'false_success_input_stale',
+                                'task_id', :task_id,
+                                'unit_id', :unit_id,
+                                'invalidated_at', now()
+                            )
+                        ),
+                    updated_at = now()
+                WHERE id = :unit_id
+                  AND task_run_id = :task_id
+                  AND group_key = :group_key
+                  AND status = 'OK'
+                """
+            ),
+            params,
+        )
+        session.execute(
+            text(
+                """
+                UPDATE task_runs
+                SET status = 'failed',
+                    current_stage = 'failed',
+                    error_code = 'FALSE_SUCCESS_INPUT_STALE',
+                    error_summary = 'false_success_input_stale',
+                    result = COALESCE(result, '{}'::jsonb) || jsonb_build_object(
+                        'false_success_invalidation',
+                        jsonb_build_object(
+                            'reason', 'false_success_input_stale',
+                            'task_id', :task_id,
+                            'unit_id', :unit_id,
+                            'invalidated_at', now()
+                        )
+                    ),
+                    deadline_at = NULL,
+                    last_heartbeat_at = NULL,
+                    execution_token = NULL,
+                    worker_id = NULL,
+                    lease_expires_at = NULL,
+                    finished_at = now(),
+                    updated_at = now()
+                WHERE id = :task_id
+                  AND status = 'succeeded'
+                """
+            ),
+            params,
+        )
+        after_rows = [
+            dict(row)
+            for row in session.execute(text(state_sql), params).mappings()
+        ]
+        if len(after_rows) != 1:
+            raise FalseSuccessRecoveryError("exact task/unit pair disappeared during update")
+        after = after_rows[0]
+        if (
+            str(after["task"].get("status")) != "failed"
+            or str(after["unit"].get("status")) != UNIT_FAILED
+            or "risk_model_checkpoint" in (after["unit"].get("metadata") or {})
+        ):
+            raise FalseSuccessRecoveryError("exact task/unit postcondition failed")
+    return {
+        "task_id": normalized_task_id,
+        "unit_id": normalized_unit_id,
+        "before": before,
+        "after": after,
+    }
 
 
 def heartbeat_units(unit_ids: list[int]) -> int:
