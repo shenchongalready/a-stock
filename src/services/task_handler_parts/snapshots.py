@@ -3,9 +3,11 @@ from __future__ import annotations
 from src.infrastructure.task_execution_context import TaskExecutionHalt
 from src.services.data_sync.task_outcome_service import (
     ChildTaskFailed,
+    TaskResultContractError,
     child_exception_outcome,
     classify_child_result,
     missing_child_handler_outcome,
+    validate_task_result,
 )
 from src.services.task_handler_parts.common import *  # noqa: F403
 from src.services.task_handler_parts.registry import get_task_handler, register_task
@@ -53,6 +55,7 @@ def _data_coverage_snapshot_task(task_id: int, payload: dict[str, Any]) -> dict[
         mark_task_cancelled(task_id, result=result)
         return {"cancelled": True, "result": result}
     update_task_progress(task_id, stage="data coverage snapshot done", progress_current=1, progress_total=1)
+    policy_count = int(result.get("policy_count") or 0)
     return {
         "source_latest_date": result.get("source_latest_date"),
         "query_mode": result.get("query_mode"),
@@ -60,9 +63,19 @@ def _data_coverage_snapshot_task(task_id: int, payload: dict[str, Any]) -> dict[
         "status": result.get("status"),
         "grade": result.get("grade"),
         "data_quality": result.get("data_quality"),
-        "policy_count": result.get("policy_count"),
+        "policy_count": policy_count,
         "status_counts": result.get("status_counts"),
         "action_counts": result.get("action_counts"),
+        "required_artifacts": {
+            "coverage_policies": {
+                "present": policy_count > 0,
+                "actual": policy_count,
+                "minimum": 1,
+            },
+            "coverage_snapshot": {
+                "present": isinstance(result.get("snapshot"), dict),
+            },
+        },
     }
 @register_task("data.coverage_summary_refresh")
 def _data_coverage_summary_refresh_task(task_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -79,10 +92,21 @@ def _data_coverage_summary_refresh_task(task_id: int, payload: dict[str, Any]) -
         mark_task_cancelled(task_id, result=result)
         return {"cancelled": True, "result": result}
     update_task_progress(task_id, stage="data coverage summary refresh done", progress_current=1, progress_total=1)
+    tables = list(result.get("tables") or [])
+    refreshed = result.get("refreshed") or {}
+    accounted_tables = sum(1 for table in tables if table in refreshed)
     return {
-        "tables": result.get("tables"),
-        "refreshed": result.get("refreshed"),
+        "tables": tables,
+        "refreshed": refreshed,
         "refreshed_at": result.get("refreshed_at"),
+        "required_artifacts": {
+            "coverage_tables_accounted": {
+                "required": bool(tables),
+                "present": not tables or accounted_tables == len(tables),
+                "actual": accounted_tables,
+                "minimum": len(tables),
+            },
+        },
     }
 @register_task("market.daily_returns_refresh")
 def _daily_returns_refresh_task(task_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -100,9 +124,22 @@ def _daily_returns_refresh_task(task_id: int, payload: dict[str, Any]) -> dict[s
         mark_task_cancelled(task_id, result=result)
         return {"cancelled": True, "result": result}
     update_task_progress(task_id, stage="daily returns refresh done", progress_current=1, progress_total=1)
+    refreshed = result.get("refreshed") or {}
     return {
-        "refreshed": result.get("refreshed"),
+        "refreshed": refreshed,
         "refreshed_at": result.get("refreshed_at"),
+        "required_artifacts": {
+            table: {
+                "present": int(refreshed.get(table) or 0) > 0,
+                "actual": int(refreshed.get(table) or 0),
+                "minimum": 1,
+            }
+            for table in (
+                "daily_returns",
+                "attribution_market_returns",
+                "market_returns",
+            )
+        },
     }
 @register_task("factor.validation_refresh")
 def _factor_validation_refresh_task(task_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -121,11 +158,23 @@ def _factor_validation_refresh_task(task_id: int, payload: dict[str, Any]) -> di
         mark_task_cancelled(task_id, result=result)
         return {"cancelled": True, "result": result}
     update_task_progress(task_id, stage="factor validation refresh done", progress_current=1, progress_total=1)
+    factors = list(result.get("factors") or [])
+    refreshed = result.get("refreshed") or {}
+    errors = list(result.get("errors") or [])
     return {
-        "factors": result.get("factors"),
-        "refreshed": result.get("refreshed"),
-        "errors": result.get("errors"),
+        "factors": factors,
+        "refreshed": refreshed,
+        "errors": errors,
+        "failed_count": len(errors),
         "refreshed_at": result.get("refreshed_at"),
+        "required_artifacts": {
+            f"factor_validation:{factor}": {
+                "present": int(refreshed.get(factor) or 0) > 0,
+                "actual": int(refreshed.get(factor) or 0),
+                "minimum": 1,
+            }
+            for factor in factors
+        },
     }
 @register_task("event.study_snapshot")
 def _event_study_snapshot_task(task_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -205,6 +254,16 @@ def _run_pipeline_steps(
             return cancelled
         if outcome.failed:
             raise ChildTaskFailed(outcome)
+        try:
+            validate_task_result(step_name, result)
+        except TaskResultContractError as exc:
+            contract_outcome = child_exception_outcome(
+                exc,
+                task_id=task_id,
+                parent_task_type=parent_task_type,
+                child_task_type=step_name,
+            )
+            raise ChildTaskFailed(contract_outcome) from exc
         results.append({"step": step_name, "ok": True, "result": result})
         update_task_progress(task_id, stage=f"pipeline completed {step_name}", progress_current=idx, progress_total=total)
     return {"ok": True, "step_count": total, "results": results}

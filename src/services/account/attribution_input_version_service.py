@@ -379,9 +379,9 @@ def _finalize_batch_member_in_session(
             updated_member AS (
                 UPDATE attribution_input_generations member
                 SET data_as_of = CASE
-                        WHEN :data_as_of IS NULL THEN member.data_as_of
-                        WHEN member.data_as_of IS NULL THEN :data_as_of
-                        ELSE GREATEST(member.data_as_of, :data_as_of)
+                        WHEN CAST(:data_as_of AS date) IS NULL THEN member.data_as_of
+                        WHEN member.data_as_of IS NULL THEN CAST(:data_as_of AS date)
+                        ELSE GREATEST(member.data_as_of, CAST(:data_as_of AS date))
                     END,
                     complete = TRUE,
                     updated_at = now()

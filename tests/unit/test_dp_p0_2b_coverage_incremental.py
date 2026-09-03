@@ -590,6 +590,14 @@ def test_force_refresh_task_payload_does_not_mean_rebuild_and_return_shape_is_st
         "tables": ["ts_daily_quotes"],
         "refreshed": {"ts_daily_quotes": 0},
         "refreshed_at": "2026-07-18T12:00:00",
+        "required_artifacts": {
+            "coverage_tables_accounted": {
+                "required": True,
+                "present": True,
+                "actual": 1,
+                "minimum": 1,
+            }
+        },
     }
 
 

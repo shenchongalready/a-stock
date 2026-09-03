@@ -223,13 +223,22 @@ def _market_regime_snapshot_task(task_id: int, payload: dict[str, Any]) -> dict[
         mark_task_cancelled(task_id, result=result)
         return {"cancelled": True, "result": result}
     update_task_progress(task_id, stage="market regime snapshot done", progress_current=1, progress_total=1)
+    snapshot = result.get("snapshot") or {}
+    sample_count = int(snapshot.get("sample_count") or 0)
     return {
         "latest_trade_date": result.get("latest_trade_date"),
         "query_mode": result.get("query_mode"),
-        "snapshot": result.get("snapshot"),
+        "snapshot": snapshot,
         "market_phase": result.get("market_phase"),
         "market_label": result.get("market_label"),
         "style_tilts": result.get("style_tilts"),
+        "required_artifacts": {
+            "market_regime_samples": {
+                "present": sample_count > 0,
+                "actual": sample_count,
+                "minimum": 1,
+            },
+        },
     }
 
 __all__ = ['_fundamental_incremental_sync_task', '_fundamental_gap_backfill_task', '_announcement_insights_backfill_task', '_announcement_full_upgrade_task', '_research_pdf_analysis_task', '_event_validation_backfill_task', '_event_extraction_backfill_task', '_event_market_signal_backfill_task', '_event_market_signal_sync_task', '_market_regime_snapshot_task']

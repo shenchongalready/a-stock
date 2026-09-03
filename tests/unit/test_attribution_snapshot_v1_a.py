@@ -415,6 +415,8 @@ def test_batch_barrier_epoch_reference_cases_match_two_statement_sql() -> None:
     assert "generation.writer_epoch = locked_batch.writer_epoch" in finalizer
     assert "FOR UPDATE" in finalizer
     assert "AND NOT batch.complete" in finalizer
+    assert "WHEN CAST(:data_as_of AS date) IS NULL" in finalizer
+    assert "GREATEST(member.data_as_of, CAST(:data_as_of AS date))" in finalizer
 
     members = input_versions.MARKET_BATCH_MEMBERS
     state = {
