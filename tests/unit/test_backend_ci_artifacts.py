@@ -1014,10 +1014,18 @@ def _fake_docker(tmp_path: Path) -> tuple[Path, Path]:
     script.write_text(
         """#!/usr/bin/env python3
 import os
+import json
 from pathlib import Path
 import sys
 
 args = sys.argv[1:]
+if args[:2] == ["buildx", "build"] and os.environ.get("FAKE_EXPECT_PULL_AUTH") == "1":
+    config = Path(os.environ.get("DOCKER_CONFIG", "")) / "config.json"
+    payload = json.loads(config.read_text(encoding="utf-8"))
+    auth = payload.get("auths", {}).get("registry.a-stock.cc", {}).get("auth", "")
+    if not auth or "ASTOCK_ACR_PULL_USERNAME" in os.environ or "ASTOCK_ACR_PULL_PASSWORD" in os.environ:
+        print("pull-auth-closure-failed", file=sys.stderr)
+        raise SystemExit(96)
 if "DOCKER_AUTH_CONFIG" in os.environ:
     print("runner-auth-env-leak", file=sys.stderr)
     raise SystemExit(98)
@@ -1526,10 +1534,18 @@ def _locked_uv_cache(tmp_path: Path) -> tuple[Path, str]:
     return cache, manifest_sha
 
 
+def _install_pull_credential(tmp_path: Path) -> Path:
+    credential = tmp_path / "registry-pull-password"
+    credential.write_text("pull-secret\n", encoding="utf-8")
+    credential.chmod(0o600)
+    return credential
+
+
 def test_build_uses_preloaded_digests_and_verifies_result_identity(
     tmp_path: Path,
 ) -> None:
     cache, manifest_sha = _locked_uv_cache(tmp_path)
+    pull_credential = _install_pull_credential(tmp_path)
     bin_dir, log = _fake_docker(tmp_path)
     env = os.environ.copy()
     env.update(
@@ -1542,6 +1558,10 @@ def test_build_uses_preloaded_digests_and_verifies_result_identity(
             "ASTOCK_CI_BACKEND_UV_CACHE_DIR": str(cache),
             "ASTOCK_CI_BACKEND_UV_CACHE_MANIFEST_SHA256": manifest_sha,
             "ASTOCK_CI_RUN_KEY": "run-test-1",
+            "ASTOCK_ACR_PULL_USERNAME": "pull-user",
+            "ASTOCK_ACR_PULL_PASSWORD": str(pull_credential),
+            "RUNNER_TEMP": str(tmp_path),
+            "FAKE_EXPECT_PULL_AUTH": "1",
         }
     )
     completed = _run(BUILD, SHA, env=env)
@@ -1564,12 +1584,14 @@ def test_build_uses_preloaded_digests_and_verifies_result_identity(
         for line in commands
         if line.startswith("tag ") or line.startswith("image rm astock-ci-base-")
     )
+    assert list(tmp_path.glob(".backend-build-docker.*")) == []
 
 
 def test_two_runs_use_disjoint_images_aliases_and_teardown_names(
     tmp_path: Path,
 ) -> None:
     cache, manifest_sha = _locked_uv_cache(tmp_path)
+    pull_credential = _install_pull_credential(tmp_path)
     bin_dir, log = _fake_docker(tmp_path)
     base_env = os.environ.copy()
     base_env.update(
@@ -1581,6 +1603,10 @@ def test_two_runs_use_disjoint_images_aliases_and_teardown_names(
             "ASTOCK_CI_UV_IMAGE": f"{REPOSITORY}@sha256:{'2' * 64}",
             "ASTOCK_CI_BACKEND_UV_CACHE_DIR": str(cache),
             "ASTOCK_CI_BACKEND_UV_CACHE_MANIFEST_SHA256": manifest_sha,
+            "ASTOCK_ACR_PULL_USERNAME": "pull-user",
+            "ASTOCK_ACR_PULL_PASSWORD": str(pull_credential),
+            "RUNNER_TEMP": str(tmp_path),
+            "FAKE_EXPECT_PULL_AUTH": "1",
         }
     )
     processes: list[subprocess.Popen[str]] = []

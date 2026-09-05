@@ -1,11 +1,9 @@
-ARG PYTHON_IMAGE=python:3.11.15-slim-bookworm
 ARG UV_IMAGE=ghcr.io/astral-sh/uv@sha256:265d074d08ed8080bc578087ca68a8e94611f9c7be671d40e18b3d3b1ad0dad4
 
 FROM scratch AS astock_uv_cache
 FROM ${UV_IMAGE} AS uv-tool
-FROM ${PYTHON_IMAGE} AS runtime
+FROM registry.a-stock.cc/a-stock/a-stock-deploy/python-base@sha256:f2b969d0e5be512a802bf81d7fa90cd7b48e6601b33363a5a895672098e29bfc AS runtime
 
-ARG DEBIAN_MIRROR=deb.debian.org
 ARG PYPI_INDEX_URL=https://pypi.org/simple
 ARG ASTOCK_UV_OFFLINE=0
 
@@ -17,24 +15,6 @@ ENV PYTHONUNBUFFERED=1 \
     PATH="/opt/a-stock-venv/bin:${PATH}"
 
 COPY --from=uv-tool /uv /uvx /usr/local/bin/
-
-RUN if [ "${DEBIAN_MIRROR}" != "deb.debian.org" ]; then \
-      sed -i "s|deb.debian.org|${DEBIAN_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
-    fi \
-    && apt-get \
-      -o Acquire::ForceIPv4=true \
-      -o Acquire::Retries=5 \
-      -o Acquire::http::Timeout=30 \
-      update \
-    && apt-get \
-      -o Acquire::ForceIPv4=true \
-      -o Acquire::Retries=5 \
-      -o Acquire::http::Timeout=30 \
-      install -y --no-install-recommends bash ca-certificates libgomp1 procps \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 10001 astock \
-    && useradd --system --uid 10001 --gid astock --home-dir /app --shell /usr/sbin/nologin astock
 
 WORKDIR /app
 
@@ -109,22 +89,8 @@ STOPSIGNAL SIGTERM
 
 CMD ["python", "-m", "uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers", "--forwarded-allow-ips=*"]
 
-# Repository-policy unit tests invoke Git, but production does not need it.
+# Repository-policy unit tests invoke Git, which is supplied by python-base.
 FROM runtime AS ci-tools
-USER root
-RUN apt-get \
-      -o Acquire::ForceIPv4=true \
-      -o Acquire::Retries=5 \
-      -o Acquire::http::Timeout=30 \
-      update \
-    && apt-get \
-      -o Acquire::ForceIPv4=true \
-      -o Acquire::Retries=5 \
-      -o Acquire::http::Timeout=30 \
-      install -y --no-install-recommends git \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-USER astock
 
 # Volatile release metadata belongs after all reusable filesystem layers.
 FROM ci-tools AS ci-test

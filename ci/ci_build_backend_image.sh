@@ -72,11 +72,16 @@ fi
   "$uv_cache_manifest_sha"
 
 created_aliases=()
+docker_config=""
 cleanup_aliases() {
   local alias
   for alias in "${created_aliases[@]}"; do
     docker image rm "$alias" >/dev/null 2>&1 || true
   done
+  if [[ -n "$docker_config" && -d "$docker_config" ]]; then
+    find "$docker_config" -type f -exec chmod 0600 {} + 2>/dev/null || true
+    find "$docker_config" -depth -delete
+  fi
 }
 trap cleanup_aliases EXIT
 
@@ -108,6 +113,37 @@ prepare_local_base ASTOCK_CI_PYTHON_IMAGE "$python_image" python
 python_build_image="$prepared_base"
 prepare_local_base ASTOCK_CI_UV_IMAGE "$uv_image" uv
 uv_build_image="$prepared_base"
+
+# The SRE runner keeps its pull-only identity outside the job environment.
+# Authenticate this job's buildx client only long enough to resolve the
+# governed cross-project python-base digest, then shred the isolated config.
+registry_username="${ASTOCK_ACR_PULL_USERNAME:-}"
+registry_password_file="${ASTOCK_ACR_PULL_PASSWORD:-}"
+if [[ ! "$registry_username" =~ ^[A-Za-z0-9@._+-]{1,128}$ ]]; then
+  echo "ASTOCK_ACR_PULL_USERNAME must be a valid registry username" >&2
+  exit 2
+fi
+if [[ ! -f "$registry_password_file" || -L "$registry_password_file" ]]; then
+  echo "ASTOCK_ACR_PULL_PASSWORD must be a regular file variable" >&2
+  exit 2
+fi
+IFS= read -r registry_password < "$registry_password_file" || true
+if [[ -z "$registry_password" ]]; then
+  echo "ASTOCK_ACR_PULL_PASSWORD file must not be empty" >&2
+  exit 2
+fi
+docker_config="$(mktemp -d "${RUNNER_TEMP:-/tmp}/.backend-build-docker.XXXXXX")"
+chmod 0700 "$docker_config"
+registry_auth="$(
+  printf '%s:%s' "$registry_username" "$registry_password" | base64 | tr -d '\n'
+)"
+printf '{"auths":{"registry.a-stock.cc":{"auth":"%s"}}}\n' \
+  "$registry_auth" > "$docker_config/config.json"
+chmod 0600 "$docker_config/config.json"
+unset registry_auth registry_password registry_password_file registry_username
+unset ASTOCK_ACR_PULL_USERNAME ASTOCK_ACR_PULL_PASSWORD
+export DOCKER_CONFIG="$docker_config"
+unset DOCKER_AUTH_CONFIG
 
 cd "$repo_root"
 docker buildx build \

@@ -16,6 +16,16 @@ ROOT = Path(__file__).resolve().parents[2]
 PYPROJECT = ROOT / "pyproject.toml"
 LOCK = ROOT / "uv.lock"
 DOCKERFILE = ROOT / "docker/Dockerfile"
+
+
+def test_backend_uses_internal_digest_python_base_without_apt() -> None:
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert (
+        "FROM registry.a-stock.cc/a-stock/a-stock-deploy/python-base@sha256:"
+        "f2b969d0e5be512a802bf81d7fa90cd7b48e6601b33363a5a895672098e29bfc AS runtime"
+    ) in text
+    assert "apt-get" not in text
+    assert "python:3.11.15-slim-bookworm" not in text
 MOOTDX_WHEEL = (
     ROOT
     / "third_party"
