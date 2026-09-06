@@ -162,8 +162,14 @@ _SYSTEM_ROW = {
 
 
 def test_scope_same_day_user_report_wins(monkeypatch):
-    user_record = {"id": 139, "report_type": "premarket", "generated_at": datetime.combine(date.today(), datetime.min.time().replace(hour=8))}
+    shanghai_today = date(2026, 7, 16)
+    user_record = {
+        "id": 139,
+        "report_type": "premarket",
+        "generated_at": datetime.combine(shanghai_today, datetime.min.time().replace(hour=8)),
+    }
     ars, calls = _wire_scope(monkeypatch, user_rows=[{"id": 139}], user_record=user_record, system_row=_SYSTEM_ROW)
+    monkeypatch.setattr(ars, "_shanghai_today", lambda: shanghai_today)
     out = ars.latest_premarket_report(7)
     assert out["scope"] == "user" and out["id"] == 139
     assert not calls["system_sql"]  # 当天用户报告在=不查系统
