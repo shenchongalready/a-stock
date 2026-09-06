@@ -28,6 +28,17 @@ class NewsProvider:
         raise NotImplementedError
 
 
+class DisabledNewsProvider(NewsProvider):
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def fetch(self, limit: int = 20, **kwargs: Any) -> list[NewsItem]:
+        del limit, kwargs
+        from src.infrastructure.provider_egress import ProviderDisabledError
+
+        raise ProviderDisabledError(self.name)
+
+
 # ============================================================================
 # Provider: 新浪财经 7×24 滚动（电报式）
 # ============================================================================
@@ -495,7 +506,9 @@ def _build_provider(name: str) -> NewsProvider | None:
     if name == "eastmoney_stock":
         return EastmoneyStockNewsProvider()
     if name == "gdelt":
-        return GdeltProvider()
+        from src.infrastructure.provider_egress import provider_policy
+
+        return GdeltProvider() if provider_policy("gdelt").enabled else DisabledNewsProvider("gdelt")
     if name == "cninfo":
         return CninfoProvider()
     if name == "tushare":
@@ -509,6 +522,7 @@ def _build_provider(name: str) -> NewsProvider | None:
 
 __all__ = [
     "NewsProvider",
+    "DisabledNewsProvider",
     "SinaRollProvider",
     "EastmoneyGlobalProvider",
     "GdeltProvider",

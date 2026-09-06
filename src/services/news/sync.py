@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
+from src.infrastructure.provider_egress import ProviderDisabledError
 from src.infrastructure.task_execution_context import TaskExecutionHalt
 from src.services.account import account_workspace_service
 from src.services.news.models import DEFAULT_SOURCES
@@ -219,6 +220,18 @@ def sync_news(
             })
         except TaskExecutionHalt:
             raise
+        except ProviderDisabledError as exc:
+            skipped_total += 1
+            results.append(
+                {
+                    "source": name,
+                    "ok": False,
+                    "status": "DISABLED",
+                    "code": exc.code,
+                    "skipped": 1,
+                    "error": str(exc),
+                }
+            )
         except Exception as exc:  # noqa: BLE001
             sync_errors += 1
             sync_error_messages.append(f"{name}: {exc}")
