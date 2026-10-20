@@ -15,7 +15,6 @@
 - 安装使用 `npm ci`；`package-lock.json` 是依赖解析真值，不手改、不隐式刷新。
 - 不接受未审核的运行时版本漂移，不用其他包管理器或全局依赖替代仓内门禁。
 - 日常完整门为 `npm run gate`；视觉变更执行 `npm run gate:visual`。
-- 仓库治理执行 `make policy`，策略失败必须修根因。
 
 ## 2. TypeScript 与 API 边界
 
