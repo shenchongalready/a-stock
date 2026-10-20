@@ -19,5 +19,5 @@ A 股智能投研终端，一个仓库两部分：
 
 - 前端不猜后端字段：以 `backend/contracts/` 和 `frontend/contracts/backend/` 的契约为准；后端改了契约，前端那份同步更新。（frontend/README.md 原有规定）
 - 数据库结构只通过 `backend/alembic/` 的迁移改。
-- 目前**没有部署流程**：原来的发布在自建 GitLab 的 a-stock-deploy 里，没迁过来（见 docs/operations.md）。用户要发布时先说明这一点，商量好方式再动手。
-- 后端 Docker 基础镜像还依赖自建 GitLab 的镜像仓库 `registry.a-stock.cc`，改 Dockerfile 或关 GitLab 之前先看 docs/operations.md。
+- 目前**没有线上环境，也没有部署流程**：生产（PVE VM101）、预发布、自建 GitLab 和监控都在 2026-10-20 下线删除，生产数据按用户决定没有保留（见 docs/operations.md）。用户要上线时先说明这一点，商量好部署方式再动手。
+- 后端基础镜像所在的 `registry.a-stock.cc` 已经删除，`backend/docker/Dockerfile` 现在构建不了；要构建先按 docs/operations.md 的"构建依赖"换基础镜像。
