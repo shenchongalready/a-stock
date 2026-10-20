@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
@@ -170,19 +171,26 @@ class HttpClient:
         backoff_seconds: float = 0.4,
         headers: dict[str, str] | None = None,
         transport: Any = None,
+        trust_env: bool = True,
+        proxy_url: str | None = None,
     ) -> None:
         self.timeout = float(timeout)
         self.max_retries = int(max_retries)
         self.backoff_seconds = float(backoff_seconds)
         self.headers = {"User-Agent": DEFAULT_USER_AGENT, **(headers or {})}
+        self.trust_env = bool(trust_env)
+        self.proxy_url = proxy_url
         self._client = None
         if httpx is not None:
             kwargs: dict[str, Any] = {
                 "headers": self.headers,
                 "follow_redirects": True,
+                "trust_env": self.trust_env,
             }
             if transport is not None:
                 kwargs["transport"] = transport
+            elif proxy_url is not None:
+                kwargs["proxy"] = proxy_url
             self._client = httpx.Client(**kwargs)
             if transport is None:
                 _install_deadline_network_backends(self._client)
@@ -429,7 +437,7 @@ class HttpClient:
                     )
                 return
             except (httpx.TimeoutException, httpx.TransportError) as exc:
-                raise HttpClientError(str(exc)) from exc
+                raise HttpClientError(self._redact_proxy_secret(str(exc))) from exc
 
         if params:
             from urllib import parse
@@ -445,12 +453,12 @@ class HttpClient:
             body = body.encode("utf-8")
         req = request.Request(url, data=body, headers=merged_headers, method=method.upper())
         try:
-            response = request.urlopen(req, timeout=_urllib_timeout(timeout))  # noqa: S310
+            response = self._urllib_opener().open(req, timeout=_urllib_timeout(timeout))  # noqa: S310
         except error.HTTPError as exc:
             body_text = exc.read(500).decode("utf-8", errors="replace")
             raise HttpClientError(f"HTTP {exc.code}", status_code=exc.code, body=body_text) from exc
         except error.URLError as exc:
-            raise HttpClientError(str(exc.reason)) from exc
+            raise HttpClientError(self._redact_proxy_secret(str(exc.reason))) from exc
 
         def chunks(chunk_size: int) -> Iterator[bytes]:
             while True:
@@ -540,7 +548,7 @@ class HttpClient:
                     timeout=timeout,
                 )
             except (httpx.TimeoutException, httpx.TransportError) as exc:
-                raise HttpClientError(str(exc)) from exc
+                raise HttpClientError(self._redact_proxy_secret(str(exc))) from exc
             return HttpResponse(
                 status_code=resp.status_code,
                 headers={str(k): str(v) for k, v in resp.headers.items()},
@@ -581,7 +589,7 @@ class HttpClient:
             body = body.encode("utf-8")
         req = request.Request(url, data=body, headers=merged_headers, method=method.upper())
         try:
-            with request.urlopen(req, timeout=_urllib_timeout(timeout)) as resp:  # noqa: S310
+            with self._urllib_opener().open(req, timeout=_urllib_timeout(timeout)) as resp:  # noqa: S310
                 return HttpResponse(
                     status_code=int(getattr(resp, "status", 200)),
                     headers={str(k): str(v) for k, v in resp.headers.items()},
@@ -591,7 +599,22 @@ class HttpClient:
             body_text = exc.read().decode("utf-8", errors="replace")[:500]
             raise HttpClientError(f"HTTP {exc.code}", status_code=exc.code, body=body_text) from exc
         except error.URLError as exc:
-            raise HttpClientError(str(exc.reason)) from exc
+            raise HttpClientError(self._redact_proxy_secret(str(exc.reason))) from exc
+
+    def _urllib_opener(self) -> Any:
+        if self.proxy_url is not None:
+            return request.build_opener(
+                request.ProxyHandler({"http": self.proxy_url, "https": self.proxy_url})
+            )
+        if not self.trust_env:
+            return request.build_opener(request.ProxyHandler({}))
+        return request.build_opener()
+
+    def _redact_proxy_secret(self, message: str) -> str:
+        if not self.proxy_url:
+            return message
+        redacted = message.replace(self.proxy_url, "<provider-proxy>")
+        return re.sub(r"(?i)(https?://)[^/@\s]+@", r"\1<redacted>@", redacted)
 
     def _sleep(self, attempt: int, *, deadline: float | None = None) -> None:
         wait_seconds = self.backoff_seconds * (attempt + 1)
@@ -666,11 +689,55 @@ def _urllib_timeout(timeout: Any) -> float:
     return min(finite) if finite else DEFAULT_TIMEOUT_SECONDS
 
 
-_SHARED_HTTP_CLIENT: HttpClient | None = None
+class ProviderHttpClient:
+    """Route each URL through a direct or explicitly authenticated proxy client."""
+
+    def __init__(self) -> None:
+        self._direct = HttpClient(trust_env=False)
+        self._proxies: dict[str, HttpClient] = {}
+
+    def close(self) -> None:
+        self._direct.close()
+        for client in self._proxies.values():
+            client.close()
+        self._proxies.clear()
+
+    def _client_for(self, url: str) -> HttpClient:
+        from src.infrastructure.provider_egress import policy_for_url, proxy_url_for
+
+        policy = policy_for_url(url)
+        proxy_url = proxy_url_for(policy)
+        if proxy_url is None:
+            return self._direct
+        client = self._proxies.get(proxy_url)
+        if client is None:
+            client = HttpClient(trust_env=False, proxy_url=proxy_url)
+            self._proxies[proxy_url] = client
+        return client
+
+    def request(self, method: str, url: str, **kwargs: Any) -> HttpResponse:
+        return self._client_for(url).request(method, url, **kwargs)
+
+    def get_bytes(self, url: str, **kwargs: Any) -> bytes:
+        return self._client_for(url).get_bytes(url, **kwargs)
+
+    def get_text(self, url: str, **kwargs: Any) -> str:
+        return self._client_for(url).get_text(url, **kwargs)
+
+    def get_json(self, url: str, **kwargs: Any) -> Any:
+        return self._client_for(url).get_json(url, **kwargs)
+
+    @contextmanager
+    def stream(self, method: str, url: str, **kwargs: Any) -> Iterator[HttpStreamResponse]:
+        with self._client_for(url).stream(method, url, **kwargs) as response:
+            yield response
 
 
-def get_shared_http_client() -> HttpClient:
+_SHARED_HTTP_CLIENT: ProviderHttpClient | None = None
+
+
+def get_shared_http_client() -> ProviderHttpClient:
     global _SHARED_HTTP_CLIENT
     if _SHARED_HTTP_CLIENT is None:
-        _SHARED_HTTP_CLIENT = HttpClient()
+        _SHARED_HTTP_CLIENT = ProviderHttpClient()
     return _SHARED_HTTP_CLIENT

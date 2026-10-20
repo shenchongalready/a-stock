@@ -43,6 +43,7 @@ from typing import Any, Callable
 from sqlalchemy import text
 
 from src.config.settings import settings
+from src.infrastructure.http_client import get_shared_http_client
 from src.services.ops import config_service
 from src.infrastructure.postgres import session_scope
 from src.services.data_sync.unit_runner import run_parallel_pool
@@ -107,6 +108,10 @@ def _ping_eastmoney_global() -> dict[str, Any]:
 
 
 def _ping_gdelt() -> dict[str, Any]:
+    from src.infrastructure.provider_egress import provider_policy
+
+    if not provider_policy("gdelt").enabled:
+        return {"status": DISABLED, "error_message": "provider disabled: gdelt"}
     from src.infrastructure.provider_guard import ProviderCircuitOpen
     from src.services.providers.gdelt_client_service import fetch_gdelt_health_sample
 
@@ -139,7 +144,6 @@ def _ping_cninfo() -> dict[str, Any]:
     from datetime import date, timedelta
     from urllib.parse import urlencode
     import json
-    import urllib.request
 
     end = date.today()
     begin = end - timedelta(days=3)
@@ -163,7 +167,8 @@ def _ping_cninfo() -> dict[str, Any]:
     ).encode("utf-8")
     t0 = time.time()
     try:
-        req = urllib.request.Request(
+        response = get_shared_http_client().request(
+            "POST",
             "http://www.cninfo.com.cn/new/hisAnnouncement/query",
             data=body,
             headers={
@@ -171,11 +176,11 @@ def _ping_cninfo() -> dict[str, Any]:
                 "Referer": "http://www.cninfo.com.cn/new/disclosure",
                 "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
             },
-            method="POST",
+            timeout=8,
+            retries=0,
         )
-        with urllib.request.urlopen(req, timeout=8) as resp:  # noqa: S310
-            status = resp.status
-            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        status = response.status_code
+        payload = json.loads(response.content.decode("utf-8", errors="replace"))
         elapsed = int((time.time() - t0) * 1000)
         if status >= 400:
             return {"status": FAIL, "latency_ms": elapsed, "http_status": status, "error_message": f"HTTP {status}"}
@@ -355,10 +360,10 @@ def _ping_mootdx() -> dict[str, Any]:
 def _http_get_safe(url: str, *, referer: str | None = None, encoding: str | None = None) -> tuple[str, int]:
     """简化版 HTTP GET：返回 (text, http_status)。失败抛异常。
 
-    健康探测要测真实端点延迟/可达性，刻意不走 http_client 基座的重试/退避。
+    健康探测要测真实端点延迟/可达性，刻意不走 http_client 基座的重试/退避；
+    但仍经 Provider 出口表选择直出/代理，且这里固定 retries=0。
     """
     import gzip
-    import urllib.request
 
     headers = {
         "User-Agent": (
@@ -370,14 +375,18 @@ def _http_get_safe(url: str, *, referer: str | None = None, encoding: str | None
     }
     if referer:
         headers["Referer"] = referer
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=8) as resp:  # noqa: S310
-        status = resp.status
-        raw = resp.read()
-        if resp.headers.get("Content-Encoding") == "gzip":
-            raw = gzip.decompress(raw)
-        text = raw.decode(encoding or "utf-8", errors="replace")
-        return text, status
+    response = get_shared_http_client().request(
+        "GET",
+        url,
+        headers=headers,
+        timeout=8,
+        retries=0,
+    )
+    raw = response.content
+    if response.headers.get("Content-Encoding") == "gzip":
+        raw = gzip.decompress(raw)
+    text = raw.decode(encoding or "utf-8", errors="replace")
+    return text, response.status_code
 
 
 def _ping_http_json(

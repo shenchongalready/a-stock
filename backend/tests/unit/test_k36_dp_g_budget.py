@@ -17,12 +17,29 @@ import pytest
 from pydantic import ValidationError
 
 from src.config.settings import Settings, settings
-from src.infrastructure import cache, provider_guard, task_queue, tushare_client
+from src.infrastructure import cache, provider_egress, provider_guard, task_queue, tushare_client
 from src.infrastructure.http_client import HttpClient, HttpClientError, HttpResponse, HttpTimeoutProfile
 from src.services.data_sync import data_source_health_service
 from src.services.providers import gdelt_client_service, object_storage_service
 
 pytestmark = pytest.mark.unit
+
+
+def _enable_gdelt_health_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = provider_egress.provider_policy
+
+    def resolve(name: str) -> provider_egress.ProviderEgressPolicy:
+        policy = original(name)
+        if name != "gdelt":
+            return policy
+        return provider_egress.ProviderEgressPolicy(
+            name=policy.name,
+            domains=policy.domains,
+            egress=policy.egress,
+            enabled=True,
+        )
+
+    monkeypatch.setattr(provider_egress, "provider_policy", resolve)
 
 
 class _Limiter:
@@ -1102,6 +1119,7 @@ def test_gdelt_profile_zero_retry_and_transport_failure_opens_circuit(
 def test_gdelt_business_and_whole_health_have_real_wall_deadlines(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _enable_gdelt_health_probe(monkeypatch)
     closed = threading.Event()
 
     def behavior(handler: BaseHTTPRequestHandler) -> None:
@@ -1238,6 +1256,7 @@ def test_circuit_half_open_owner_is_token_fenced_and_stale_owner_cannot_close(
 def test_gdelt_health_failure_is_safe_and_other_results_survive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _enable_gdelt_health_probe(monkeypatch)
     monkeypatch.setattr(
         gdelt_client_service,
         "fetch_gdelt_health_sample",
@@ -1273,6 +1292,7 @@ def test_gdelt_health_failure_is_safe_and_other_results_survive(
 
 
 def test_gdelt_whole_health_deadline_is_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enable_gdelt_health_probe(monkeypatch)
     clock = iter((10.0, 11.502))
     monkeypatch.setattr(data_source_health_service.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(
