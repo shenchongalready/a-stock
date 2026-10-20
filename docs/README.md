@@ -25,7 +25,7 @@
 | 研究与量化 | `src/quant/`、`src/services/factor/`、`src/services/portfolio/` | `ARCHITECTURE.md`、`CONTRACT-FINAL.md` | Backend Developers |
 | 账户与核算 | `src/services/account/`、账户 repositories | `ARCHITECTURE.md`、`CONTRACT-FINAL.md` | Backend Developers |
 | 新闻与 Provider | `src/services/news/`、`src/services/providers/` | `ARCHITECTURE.md`、`CONTRACT-FINAL.md` | Backend Developers |
-| 工程治理 | `AGENTS.md`、`agents/`、`scripts/`、`.gitea/` | `CODE-STANDARDS.md`、本文件 | Backend Architect |
+| 工程治理 | `scripts/` | `CODE-STANDARDS.md`、本文件 | Backend Architect |
 
 ## 变更规则
 
