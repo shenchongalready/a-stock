@@ -1,0 +1,22 @@
+# 密钥和本地配置：只提交 .env.example
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# 运行数据：数据库、日志、备份不进仓库
+*.db
+*.sqlite
+*.sqlite3
+*.log
+backups/
+
+# 系统和工具缓存
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
