@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=82,<83", "wheel>=0.46,<0.48"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "a-stock-assistant"
+version = "0.1.0"
+description = "A股智能投研系统"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "fastapi>=0.136.3,<0.137",
+  "starlette>=0.52.1,<0.53",
+  "pydantic>=2.13.4,<2.14",
+  "uvicorn>=0.49,<0.50",
+  "pandas>=2.2.0",
+  "tushare>=1.4.0",
+  "pypdf>=5.0.0",
+  "PyYAML>=6.0.0",
+  "cryptography>=42.0.0",
+  "httpx>=0.28.0",
+]
+
+# 阶段0 任务清单中列出的可选能力，按需安装：
+#   pip install -e ".[ai]"        # LangGraph + OpenAI-compatible client
+#   pip install -e ".[data]"      # polars / openpyxl / akshare
+#   pip install -e ".[ocr]"       # PaddleOCR（OCR 截图解析）
+#   pip install -e ".[infra]"     # PostgreSQL / Alembic / Dramatiq / Redis
+[project.optional-dependencies]
+ai = [
+  "openai>=1.30.0",
+  "langgraph>=0.0.40",
+]
+data = [
+  "polars>=0.20.0",
+  "openpyxl>=3.1.0",
+  "akshare>=1.13.0",
+  "prettytable>=3.5.0,<4.0.0",
+  "py-mini-racer>=0.6.0,<0.7.0",
+  "tdxpy>=0.2.5,<0.3.0",
+  "tqdm>=4.66,<5",
+  "mootdx==0.11.7+astock.1",
+]
+ocr = [
+  "paddleocr>=2.7.0",
+  "paddlepaddle>=2.6.0",
+]
+infra = [
+  "SQLAlchemy>=2.0.30",
+  "alembic>=1.13.2",
+  "psycopg[binary]>=3.2.0",
+  "dramatiq[redis]>=1.17.0",
+  "redis>=7.4.1,<7.5",
+  "boto3>=1.34.0",
+]
+opt = [
+  "cvxpy>=1.9.0",
+  "clarabel>=0.11.0",
+  "osqp>=1.1.0",
+]
+test = [
+  "pytest>=9.1.1,<9.2",
+  "uv==0.11.16",
+]
+
+# pytest 配置单一真相在 pytest.ini(含 unit/integration/slow markers + addopts)。
+# 此前这里另有一份 [tool.pytest.ini_options]——pytest 见 pytest.ini 即忽略它(死配置且漏 unit marker),
+# 故删除统一,避免两份声明漂移(task#16 P1)。
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv]
+required-version = "==0.11.16"
+
+[tool.uv.sources]
+mootdx = { path = "third_party/mootdx/mootdx-0.11.7+astock.1-py3-none-any.whl" }

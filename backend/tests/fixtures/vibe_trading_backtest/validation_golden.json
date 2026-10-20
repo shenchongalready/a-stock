@@ -1,0 +1,75 @@
+{
+  "upstream_commit": "c2195b2fb479a9292d2291886045a1f1fc9d4927",
+  "monte_carlo": {
+    "actual_sharpe": 11.2961,
+    "actual_max_dd": -0.0044,
+    "p_value_sharpe": 0.975,
+    "p_value_max_dd": 0.435,
+    "simulated_sharpe_mean": 13.1757,
+    "simulated_sharpe_std": 2.3608,
+    "simulated_sharpe_p5": 11.3221,
+    "simulated_sharpe_p95": 17.7558,
+    "n_simulations": 200,
+    "n_trades": 10
+  },
+  "bootstrap": {
+    "observed_sharpe": 8.5772,
+    "ci_lower": 3.6957,
+    "ci_upper": 15.4739,
+    "median_sharpe": 8.1732,
+    "prob_positive": 1.0,
+    "confidence": 0.95,
+    "n_bootstrap": 200
+  },
+  "walk_forward": {
+    "n_windows": 4,
+    "windows": [
+      {
+        "window": 1,
+        "start": "2026-01-01",
+        "end": "2026-01-10",
+        "return": 0.037419,
+        "sharpe": 10.0583,
+        "max_dd": -0.007,
+        "trades": 4,
+        "win_rate": 0.75
+      },
+      {
+        "window": 2,
+        "start": "2026-01-11",
+        "end": "2026-01-20",
+        "return": 0.027154,
+        "sharpe": 7.7711,
+        "max_dd": -0.006,
+        "trades": 3,
+        "win_rate": 0.6667
+      },
+      {
+        "window": 3,
+        "start": "2026-01-21",
+        "end": "2026-01-30",
+        "return": 0.024131,
+        "sharpe": 8.0643,
+        "max_dd": -0.005,
+        "trades": 3,
+        "win_rate": 0.6667
+      },
+      {
+        "window": 4,
+        "start": "2026-01-31",
+        "end": "2026-02-09",
+        "return": 0.031292,
+        "sharpe": 9.9788,
+        "max_dd": -0.006,
+        "trades": 0,
+        "win_rate": 0.0
+      }
+    ],
+    "profitable_windows": 4,
+    "consistency_rate": 1.0,
+    "return_mean": 0.029999,
+    "return_std": 0.004981,
+    "sharpe_mean": 8.9681,
+    "sharpe_std": 1.0559
+  }
+}

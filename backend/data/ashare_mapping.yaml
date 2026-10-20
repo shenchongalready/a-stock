@@ -1,0 +1,512 @@
+# ⛔ 已退役（C-0a 存储反转 · 迁移 20260706_086 · 2026-07-06）
+# 唯一真相 = DB：mapping_topics（topic 级：description/global_drivers/sector_hints/status）
+#            + a_share_mappings（成员行：消费侧按 status='ACTIVE' 过滤）
+# 运行态读取一律走 ashare_mapper_service.get_mapping_snapshot()（唯一入口·BE-T2）。
+# 本文件仅作 086 迁入前的存量存档（供迁移脚本 / 对拍单测）；修改本文件不再有任何运行时效果。
+#
+# relation_type 枚举：
+#   supplier / customer / competitor / substitute / beneficiary
+#   risk_exposure / upstream / midstream / downstream
+#   technology_peer / material_exposure / capacity_exposure / policy_exposure
+#
+# ============== Phase 1：高频主题（AI / 半导体）==============
+
+AI算力:
+  description: AI 训练 / 推理算力相关产业链
+  global_drivers: [NVIDIA, AMD, Microsoft, Google, Meta, OpenAI, Anthropic]
+  nodes:
+    AI服务器:
+      - ts_code: 601138.SH
+        name: 工业富联
+        relation_type: supplier
+        relation_strength: 0.85
+        evidence: 全球 AI 服务器 ODM 龙头，绑定 NVIDIA、Microsoft 等订单
+      - ts_code: 000977.SZ
+        name: 浪潮信息
+        relation_type: supplier
+        relation_strength: 0.80
+        evidence: 国内 AI 服务器整机龙头，AIGC 算力底座
+      - ts_code: 000063.SZ
+        name: 中兴通讯
+        relation_type: supplier
+        relation_strength: 0.65
+        evidence: 国产 AI 服务器 + 光模块整体方案商
+    光模块:
+      - ts_code: 300308.SZ
+        name: 中际旭创
+        relation_type: beneficiary
+        relation_strength: 0.92
+        evidence: 全球 800G/1.6T 光模块绝对龙头，深度绑定 NVIDIA / Google
+      - ts_code: 300502.SZ
+        name: 新易盛
+        relation_type: beneficiary
+        relation_strength: 0.88
+        evidence: 800G 光模块二供，海外大客户份额持续提升
+      - ts_code: 002281.SZ
+        name: 光迅科技
+        relation_type: beneficiary
+        relation_strength: 0.72
+        evidence: 国产光器件平台，800G 在产能爬坡
+    PCB:
+      - ts_code: 002916.SZ
+        name: 深南电路
+        relation_type: supplier
+        relation_strength: 0.80
+        evidence: AI 服务器高多层 PCB / HDI 主供，绑定海外算力客户
+      - ts_code: 002463.SZ
+        name: 沪电股份
+        relation_type: supplier
+        relation_strength: 0.85
+        evidence: AI 服务器 PCB 核心标的，800G 光模块 PCB 同步受益
+      - ts_code: 600183.SH
+        name: 生益电子
+        relation_type: supplier
+        relation_strength: 0.70
+        evidence: 服务器 PCB + CCL 一体化
+    液冷:
+      - ts_code: 002912.SZ
+        name: 高澜股份
+        relation_type: beneficiary
+        relation_strength: 0.78
+        evidence: 数据中心液冷散热，AI 高功耗机柜核心受益
+      - ts_code: 300566.SZ
+        name: 激智科技
+        relation_type: beneficiary
+        relation_strength: 0.55
+        evidence: 液冷板 / 散热膜材料配套
+    国产算力芯片:
+      - ts_code: 688256.SH
+        name: 寒武纪
+        relation_type: substitute
+        relation_strength: 0.70
+        evidence: 国产 AI 加速芯片头部，对标 NVIDIA H 系列国产替代
+      - ts_code: 688008.SH
+        name: 澜起科技
+        relation_type: beneficiary
+        relation_strength: 0.65
+        evidence: 内存接口芯片 + AI 互联芯片
+  updated_at: "2026-05-29"
+  notes: |
+    监控信号：NVIDIA 财报 / 新平台发布、Microsoft+Meta+Google capex 指引、
+    台积电 CoWoS 产能数据、HBM3e 出货量。
+
+HBM:
+  description: 高带宽存储（AI 训练核心瓶颈环节）
+  global_drivers: [SK_Hynix, Samsung, Micron, NVIDIA, AMD]
+  nodes:
+    HBM设备:
+      - ts_code: 688200.SH
+        name: 华峰测控
+        relation_type: supplier
+        relation_strength: 0.65
+        evidence: 测试机覆盖 HBM / DDR 后段，国产替代受益
+      - ts_code: 688521.SH
+        name: 芯原股份
+        relation_type: technology_peer
+        relation_strength: 0.55
+        evidence: HBM IP / 互联协议设计能力
+    HBM封装:
+      - ts_code: 600584.SH
+        name: 长电科技
+        relation_type: supplier
+        relation_strength: 0.78
+        evidence: 国内先进封装龙头，CoWoS 类工艺布局
+      - ts_code: 002185.SZ
+        name: 华天科技
+        relation_type: supplier
+        relation_strength: 0.62
+        evidence: 先进封装产能扩产，存储类封装持续放量
+    存储介质:
+      - ts_code: 002049.SZ
+        name: 紫光国微
+        relation_type: substitute
+        relation_strength: 0.50
+        evidence: 国产存储 / 安全芯片平台
+  updated_at: "2026-05-29"
+  notes: HBM3e 良率、SK 海力士季度产能扩张、CoWoS 排产是关键信号。
+
+光模块:
+  description: 高速光通信模块（800G/1.6T 是 AI 算力网络的命脉）
+  global_drivers: [NVIDIA, Cisco, Arista, Broadcom, Marvell]
+  nodes:
+    高速光模块:
+      - ts_code: 300308.SZ
+        name: 中际旭创
+        relation_type: beneficiary
+        relation_strength: 0.95
+        evidence: 全球 800G 出货量第一
+      - ts_code: 300502.SZ
+        name: 新易盛
+        relation_type: beneficiary
+        relation_strength: 0.90
+        evidence: 800G 二供，1.6T 同步研发
+      - ts_code: 002281.SZ
+        name: 光迅科技
+        relation_type: beneficiary
+        relation_strength: 0.75
+        evidence: 国产光器件平台
+    光芯片:
+      - ts_code: 688107.SH
+        name: 安路科技
+        relation_type: technology_peer
+        relation_strength: 0.40
+        evidence: FPGA 光通信侧用量
+      - ts_code: 688048.SH
+        name: 长光华芯
+        relation_type: supplier
+        relation_strength: 0.78
+        evidence: VCSEL / DFB 激光器国产化
+      - ts_code: 688048.SH
+        name: 仕佳光子
+        relation_type: supplier
+        relation_strength: 0.65
+        evidence: PLC 分路器 / AWG 光器件
+    光模块封装设备:
+      - ts_code: 688230.SH
+        name: 芯导科技
+        relation_type: supplier
+        relation_strength: 0.45
+        evidence: 光通信驱动 IC 配套
+  updated_at: "2026-05-29"
+
+# ============== Phase 1：剩余 17 主题（占位骨架）==============
+# 新会话时按 spec §13 + 同样的格式补全。每主题先 5-10 只票即可，宁缺勿滥。
+
+先进封装:
+  description: CoWoS / 2.5D / 3D 封装（HBM + AI 芯片必经环节）
+  global_drivers: [TSMC, NVIDIA, AMD]
+  nodes:
+    封装代工:
+      - ts_code: 600584.SH
+        name: 长电科技
+        relation_type: supplier
+        relation_strength: 0.80
+        evidence: 国内先进封装第一梯队
+      - ts_code: 002185.SZ
+        name: 华天科技
+        relation_type: supplier
+        relation_strength: 0.65
+        evidence: 先进封装扩产
+      - ts_code: 002409.SZ
+        name: 雅克科技
+        relation_type: material_exposure
+        relation_strength: 0.55
+        evidence: 半导体前驱体材料
+  updated_at: "2026-05-29"
+
+AI服务器:
+  description: 同 AI 算力的 AI 服务器节点子集，独立于通用服务器
+  alias_of: AI算力.nodes.AI服务器
+  updated_at: "2026-05-29"
+
+PCB:
+  description: 高频高速 PCB 板（AI 服务器 + 光模块 + 通信设备）
+  alias_of: AI算力.nodes.PCB
+  updated_at: "2026-05-29"
+
+液冷:
+  description: 数据中心液冷散热
+  alias_of: AI算力.nodes.液冷
+  updated_at: "2026-05-29"
+
+半导体设备:
+  description: 半导体前道刻蚀 / 沉积 / 量测设备（国产替代主线）
+  global_drivers: [ASML, Applied_Materials, LAM_Research, KLA, Tokyo_Electron]
+  nodes:
+    刻蚀:
+      - ts_code: 002371.SZ
+        name: 北方华创
+        relation_type: substitute
+        relation_strength: 0.85
+        evidence: 国产刻蚀 + 沉积平台龙头
+      - ts_code: 688012.SH
+        name: 中微公司
+        relation_type: substitute
+        relation_strength: 0.85
+        evidence: CCP/ICP 刻蚀技术领先
+    量测:
+      - ts_code: 688082.SH
+        name: 盛美上海
+        relation_type: substitute
+        relation_strength: 0.75
+        evidence: 清洗 + 镀铜设备
+      - ts_code: 688120.SH
+        name: 华海清科
+        relation_type: substitute
+        relation_strength: 0.72
+        evidence: CMP 设备国产替代
+  updated_at: "2026-05-29"
+
+消费电子:
+  description: 苹果 / 安卓 / AR-VR 链
+  global_drivers: [Apple, Samsung, Meta]
+  nodes:
+    苹果链:
+      - ts_code: 002475.SZ
+        name: 立讯精密
+        relation_type: supplier
+        relation_strength: 0.92
+        evidence: Apple 核心供应商
+      - ts_code: 300433.SZ
+        name: 蓝思科技
+        relation_type: supplier
+        relation_strength: 0.80
+        evidence: Apple 屏幕 + 玻璃供应
+      - ts_code: 002241.SZ
+        name: 歌尔股份
+        relation_type: supplier
+        relation_strength: 0.75
+        evidence: AR/VR 整机 + 声学
+  updated_at: "2026-05-29"
+
+机器人:
+  description: 人形机器人 / 工业机器人产业链
+  global_drivers: [Tesla_Optimus, Figure, Boston_Dynamics, Unitree]
+  nodes:
+    丝杠:
+      - ts_code: 688133.SH
+        name: 鼎通科技
+        relation_type: supplier
+        relation_strength: 0.55
+        evidence: 行星滚柱丝杠
+      - ts_code: 002046.SZ
+        name: 国机精工
+        relation_type: supplier
+        relation_strength: 0.60
+        evidence: 高精度轴承
+    电机:
+      - ts_code: 002005.SZ
+        name: 德昌股份
+        relation_type: supplier
+        relation_strength: 0.50
+        evidence: 微特电机 / 减速器
+      - ts_code: 300699.SZ
+        name: 光威复材
+        relation_type: material_exposure
+        relation_strength: 0.45
+        evidence: 碳纤维结构件
+  updated_at: "2026-05-29"
+
+固态电池:
+  description: 全固态 / 半固态电池产业链
+  global_drivers: [Toyota, QuantumScape, Solid_Power, CATL]
+  nodes:
+    电解质:
+      - ts_code: 002709.SZ
+        name: 天赐材料
+        relation_type: supplier
+        relation_strength: 0.65
+        evidence: 电解液 + 固态电解质布局
+      - ts_code: 002812.SZ
+        name: 恩捷股份
+        relation_type: supplier
+        relation_strength: 0.55
+        evidence: 隔膜 → 半固态过渡阶段受益
+    正极:
+      - ts_code: 300769.SZ
+        name: 德方纳米
+        relation_type: supplier
+        relation_strength: 0.50
+        evidence: 磷酸铁锂 → 高压实迭代
+  updated_at: "2026-05-29"
+
+锂电材料:
+  description: 锂电池正极/负极/电解液/隔膜
+  global_drivers: [CATL, BYD, LG_Energy, Tesla]
+  nodes:
+    正极:
+      - ts_code: 002460.SZ
+        name: 赣锋锂业
+        relation_type: supplier
+        relation_strength: 0.78
+        evidence: 锂资源 + 电池一体化
+      - ts_code: 002466.SZ
+        name: 天齐锂业
+        relation_type: supplier
+        relation_strength: 0.75
+        evidence: 锂资源全球第二
+    负极:
+      - ts_code: 300035.SZ
+        name: 中科电气
+        relation_type: supplier
+        relation_strength: 0.55
+        evidence: 人造石墨负极
+  updated_at: "2026-05-29"
+
+铜:
+  description: 铜价（全球电力 + AI 数据中心 + 新能源驱动）
+  global_drivers: [Freeport, BHP, Codelco, Glencore, LME]
+  nodes:
+    铜矿:
+      - ts_code: 601899.SH
+        name: 紫金矿业
+        relation_type: beneficiary
+        relation_strength: 0.85
+        evidence: 全球前十铜矿企业
+      - ts_code: 000878.SZ
+        name: 云南铜业
+        relation_type: beneficiary
+        relation_strength: 0.65
+        evidence: 国内铜冶炼龙头
+      - ts_code: 601168.SH
+        name: 西部矿业
+        relation_type: beneficiary
+        relation_strength: 0.50
+        evidence: 玉龙铜矿
+  updated_at: "2026-05-29"
+
+铝:
+  description: 电解铝（库存 + 电力 + 新能源）
+  global_drivers: [Alcoa, Rio_Tinto, RUSAL]
+  nodes:
+    电解铝:
+      - ts_code: 601600.SH
+        name: 中国铝业
+        relation_type: beneficiary
+        relation_strength: 0.75
+        evidence: 电解铝产能龙头
+      - ts_code: 601969.SH
+        name: 海螺水泥
+        relation_type: substitute
+        relation_strength: 0.30
+        evidence: 仅作行业参照
+      - ts_code: 600219.SH
+        name: 南山铝业
+        relation_type: beneficiary
+        relation_strength: 0.60
+        evidence: 高端铝材
+  updated_at: "2026-05-29"
+
+稀土:
+  description: 永磁材料 / 战略金属
+  global_drivers: [MP_Materials, Lynas]
+  nodes:
+    冶炼:
+      - ts_code: 600111.SH
+        name: 北方稀土
+        relation_type: supplier
+        relation_strength: 0.90
+        evidence: 北方轻稀土龙头
+      - ts_code: 600259.SH
+        name: 广晟有色
+        relation_type: supplier
+        relation_strength: 0.65
+        evidence: 南方中重稀土
+      - ts_code: 000758.SZ
+        name: 中色股份
+        relation_type: supplier
+        relation_strength: 0.45
+        evidence: 稀土工程 / 海外
+  updated_at: "2026-05-29"
+
+油气:
+  description: 原油 / 天然气
+  global_drivers: [Saudi_Aramco, ExxonMobil, BP, OPEC]
+  nodes:
+    上游:
+      - ts_code: 601857.SH
+        name: 中国石油
+        relation_type: beneficiary
+        relation_strength: 0.85
+        evidence: 国内最大油气一体化
+      - ts_code: 600028.SH
+        name: 中国石化
+        relation_type: beneficiary
+        relation_strength: 0.75
+        evidence: 炼化 + 终端
+      - ts_code: 600938.SH
+        name: 中国海油
+        relation_type: beneficiary
+        relation_strength: 0.85
+        evidence: 海上油气开采
+  updated_at: "2026-05-29"
+
+航运:
+  description: 集运 / 油运 / 干散货
+  global_drivers: [Maersk, MSC, Hapag-Lloyd, BDI]
+  nodes:
+    集运:
+      - ts_code: 601919.SH
+        name: 中远海控
+        relation_type: beneficiary
+        relation_strength: 0.85
+        evidence: 全球前三集运
+    油运:
+      - ts_code: 601872.SH
+        name: 招商轮船
+        relation_type: beneficiary
+        relation_strength: 0.75
+        evidence: VLCC 油轮龙头
+      - ts_code: 600026.SH
+        name: 中远海能
+        relation_type: beneficiary
+        relation_strength: 0.75
+        evidence: 油轮 + LNG 船
+  updated_at: "2026-05-29"
+
+创新药:
+  description: 创新药研发管线 / 出海
+  global_drivers: [FDA, Pfizer, Merck, Lilly, BMS]
+  nodes:
+    龙头:
+      - ts_code: 600276.SH
+        name: 恒瑞医药
+        relation_type: beneficiary
+        relation_strength: 0.85
+        evidence: 国内创新药龙头
+      - ts_code: 688235.SH
+        name: 百济神州
+        relation_type: beneficiary
+        relation_strength: 0.80
+        evidence: 泽布替尼全球放量
+      - ts_code: 002007.SZ
+        name: 华兰生物
+        relation_type: substitute
+        relation_strength: 0.40
+        evidence: 血制品 / 疫苗
+  updated_at: "2026-05-29"
+
+CXO:
+  description: 医药研发 / 生产外包
+  global_drivers: [Pfizer_capex, BMS_capex, FDA_inspection_cycle]
+  nodes:
+    临床前:
+      - ts_code: 603259.SH
+        name: 药明康德
+        relation_type: beneficiary
+        relation_strength: 0.92
+        evidence: 全球 CXO 龙头
+      - ts_code: 300759.SZ
+        name: 康龙化成
+        relation_type: beneficiary
+        relation_strength: 0.78
+        evidence: 一体化 CXO
+      - ts_code: 002821.SZ
+        name: 凯莱英
+        relation_type: beneficiary
+        relation_strength: 0.75
+        evidence: 小分子 CDMO
+  updated_at: "2026-05-29"
+
+军工:
+  description: 国防军工（地缘事件驱动）
+  global_drivers: [Lockheed_Martin, Raytheon, NATO, geopolitics]
+  nodes:
+    主机:
+      - ts_code: 600760.SH
+        name: 中航沈飞
+        relation_type: beneficiary
+        relation_strength: 0.85
+        evidence: 战机龙头
+      - ts_code: 002013.SZ
+        name: 中航机电
+        relation_type: supplier
+        relation_strength: 0.65
+        evidence: 航空机电系统
+    船舶:
+      - ts_code: 600150.SH
+        name: 中国船舶
+        relation_type: beneficiary
+        relation_strength: 0.80
+        evidence: 军民船一体化
+  updated_at: "2026-05-29"

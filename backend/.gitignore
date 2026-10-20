@@ -1,0 +1,77 @@
+# Environment
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Node / Vite
+node_modules/
+dist/
+.vite/
+web/node_modules/
+web/dist/
+web/.vite/
+*.tsbuildinfo
+
+# Test and browser artifacts
+.tmp/
+test-results/
+playwright-report/
+web/test-results/
+web/playwright-report/
+smoke-*-cookies.txt
+
+# Runtime logs and screenshots
+logs/
+*.log
+_*.log
+_*.out.log
+_*.err.log
+_audit_*.png
+_impeccable_*.png
+
+# Design reference assets (设计稿 .dc.html + screenshots,非源码、勿入库)
+web-next/
+web-next.zip
+
+# Runtime data and generated reports
+a-stock.bundle
+a_stock.dump
+minio_data.tar.gz
+data/**/*.duckdb
+data/**/*.duckdb.*
+data/**/*.log
+data/.pytest_cache/
+data/archive/
+data/backups/
+data/imports/
+data/migration_audits/
+data/migration_snapshots/
+data/object_store/
+data/pytest_tmp*/
+reports/
+
+# macOS junk
+.DS_Store
+
+# local export bundles
+*.tar.gz
+
+# local tool caches
+.understand-anything/
+
+# runtime pid files
+*.pid
+
+# web build artifacts
+web/build/
+
+# local agent/editor settings (never commit the file itself)
+.claude/settings.local.json

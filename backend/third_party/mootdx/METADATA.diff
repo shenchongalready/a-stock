@@ -1,0 +1,22 @@
+--- mootdx-0.11.7.dist-info/METADATA
++++ mootdx-0.11.7+astock.1.dist-info/METADATA
+@@ -1,6 +1,6 @@
+ Metadata-Version: 2.1
+ Name: mootdx
+-Version: 0.11.7
++Version: 0.11.7+astock.1
+ Summary: 通达信数据读取接口.
+ Home-page: https://www.mootdx.com
+ License: MIT
+@@ -20,11 +20,9 @@
+ Classifier: Programming Language :: Python :: 3.6
+ Classifier: Programming Language :: Python :: 3.7
+ Requires-Dist: click (>=8.1.3,<9.0.0)
+-Requires-Dist: httpx (>=0.25.0,<0.26.0)
+ Requires-Dist: prettytable (>=3.5.0,<4.0.0)
+ Requires-Dist: py-mini-racer (>=0.6.0,<0.7.0)
+ Requires-Dist: tdxpy (>=0.2.5,<0.3.0)
+-Requires-Dist: tenacity (>=8.1.0,<9.0.0)
+ Requires-Dist: tqdm
+ Requires-Dist: typing-extensions (>=4.5.0,<5.0.0)
+ Project-URL: Repository, https://github.com/mootdx/mootdx

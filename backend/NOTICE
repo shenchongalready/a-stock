@@ -1,0 +1,20 @@
+A Stock Assistant Notices
+
+Microsoft Qlib Alpha158
+This product includes the qlib158 factor catalogue adapted from Microsoft Qlib,
+licensed under the Apache License, Version 2.0:
+
+- Upstream: microsoft/qlib@d5379c520f66a39953bad76234a7019a72796fd0
+- Paths: qlib/contrib/data/handler.py (Alpha158), qlib/contrib/data/loader.py (Alpha158DL)
+- Vendored formula modules via HKUDS/Vibe-Trading@c2195b2fb479a9292d2291886045a1f1fc9d4927
+
+The local implementations live under src/quant/factors/zoo/qlib158/ and keep
+per-file Apache-2.0 headers plus a package-level LICENSE.md and NOTICE.
+
+CLS rolling-news request signing
+The CLS rolling-news request signing algorithm and response mapping are adapted
+from simonlin1212/a-stock-data v3.4.0, licensed under the Apache License,
+Version 2.0:
+
+- Upstream: https://github.com/simonlin1212/a-stock-data/tree/v3.4.0
+- Adapted path: src/services/news/cls_provider.py

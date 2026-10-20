@@ -1,0 +1,37 @@
+"""Governed bounds for lifecycle retention and observability jobs."""
+from __future__ import annotations
+
+from src.config.domain_env import env_int
+
+
+DATA_SYNC_UNIT_SUCCESS_RETENTION_DAYS = env_int(
+    "DATA_SYNC_UNIT_SUCCESS_RETENTION_DAYS",
+    30,
+)
+DATA_SYNC_UNIT_FAILED_RETENTION_DAYS = env_int(
+    "DATA_SYNC_UNIT_FAILED_RETENTION_DAYS",
+    180,
+)
+DATA_SYNC_UNIT_RETENTION_BATCH_SIZE = env_int(
+    "DATA_SYNC_UNIT_RETENTION_BATCH_SIZE",
+    10_000,
+)
+DATA_SYNC_UNIT_RETENTION_MAX_BATCHES = env_int(
+    "DATA_SYNC_UNIT_RETENTION_MAX_BATCHES",
+    10,
+)
+DATA_SYNC_UNIT_RETENTION_MAX_WALL_SECONDS = env_int(
+    "DATA_SYNC_UNIT_RETENTION_MAX_WALL_SECONDS",
+    30,
+)
+
+if DATA_SYNC_UNIT_SUCCESS_RETENTION_DAYS < 30:
+    raise ValueError("DATA_SYNC_UNIT_SUCCESS_RETENTION_DAYS must be >= 30")
+if DATA_SYNC_UNIT_FAILED_RETENTION_DAYS < 180:
+    raise ValueError("DATA_SYNC_UNIT_FAILED_RETENTION_DAYS must be >= 180")
+if not 1 <= DATA_SYNC_UNIT_RETENTION_BATCH_SIZE <= 10_000:
+    raise ValueError("DATA_SYNC_UNIT_RETENTION_BATCH_SIZE must be between 1 and 10000")
+if not 1 <= DATA_SYNC_UNIT_RETENTION_MAX_BATCHES <= 10:
+    raise ValueError("DATA_SYNC_UNIT_RETENTION_MAX_BATCHES must be between 1 and 10")
+if DATA_SYNC_UNIT_RETENTION_MAX_WALL_SECONDS <= 0:
+    raise ValueError("DATA_SYNC_UNIT_RETENTION_MAX_WALL_SECONDS must be > 0")

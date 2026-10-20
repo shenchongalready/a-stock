@@ -1,0 +1,1668 @@
+{
+  "strict_clusters": [
+    [
+      "alpha101_042",
+      "gtja191_120"
+    ],
+    [
+      "alpha101_020",
+      "gtja191_107"
+    ],
+    [
+      "alpha101_013",
+      "gtja191_099"
+    ],
+    [
+      "alpha101_016",
+      "gtja191_083"
+    ],
+    [
+      "alpha101_044",
+      "gtja191_062"
+    ],
+    [
+      "alpha101_015",
+      "gtja191_032"
+    ],
+    [
+      "alpha101_026",
+      "gtja191_005"
+    ],
+    [
+      "alpha101_008",
+      "gtja191_037"
+    ],
+    [
+      "alpha101_021",
+      "gtja191_004"
+    ],
+    [
+      "alpha101_043",
+      "gtja191_085"
+    ],
+    [
+      "alpha101_037",
+      "gtja191_184"
+    ]
+  ],
+  "oos_clusters": [
+    [
+      "alpha101_042",
+      "gtja191_120"
+    ],
+    [
+      "alpha101_020",
+      "gtja191_107"
+    ],
+    [
+      "alpha101_013",
+      "gtja191_099"
+    ],
+    [
+      "alpha101_016",
+      "gtja191_083"
+    ],
+    [
+      "alpha101_044",
+      "gtja191_062"
+    ],
+    [
+      "gtja191_018",
+      "qlib158_roc5"
+    ],
+    [
+      "qlib158_vsumd5",
+      "qlib158_vsump5"
+    ],
+    [
+      "alpha101_015",
+      "gtja191_032"
+    ],
+    [
+      "alpha101_083",
+      "gtja191_114"
+    ],
+    [
+      "alpha101_003",
+      "gtja191_105"
+    ],
+    [
+      "alpha101_006",
+      "gtja191_139"
+    ],
+    [
+      "alpha101_040",
+      "gtja191_042"
+    ],
+    [
+      "qlib158_sumd10",
+      "qlib158_sump10"
+    ],
+    [
+      "qlib158_vsumd10",
+      "qlib158_vsump10"
+    ],
+    [
+      "alpha101_026",
+      "gtja191_005"
+    ],
+    [
+      "gtja191_050",
+      "gtja191_051"
+    ],
+    [
+      "alpha101_008",
+      "gtja191_037"
+    ],
+    [
+      "alpha101_021",
+      "gtja191_004"
+    ],
+    [
+      "alpha101_023",
+      "gtja191_038"
+    ],
+    [
+      "gtja191_058",
+      "qlib158_cntp20"
+    ],
+    [
+      "gtja191_088",
+      "qlib158_roc20"
+    ],
+    [
+      "qlib158_vsumd20",
+      "qlib158_vsump20"
+    ],
+    [
+      "alpha101_046",
+      "gtja191_086"
+    ],
+    [
+      "alpha101_017",
+      "gtja191_142"
+    ],
+    [
+      "alpha101_022",
+      "gtja191_104"
+    ],
+    [
+      "alpha101_028",
+      "gtja191_191"
+    ],
+    [
+      "alpha101_045",
+      "gtja191_113"
+    ],
+    [
+      "qlib158_sumd30",
+      "qlib158_sump30"
+    ],
+    [
+      "qlib158_vsumd30",
+      "qlib158_vsump30"
+    ],
+    [
+      "alpha101_043",
+      "gtja191_085"
+    ],
+    [
+      "qlib158_sumd60",
+      "qlib158_sump60"
+    ],
+    [
+      "qlib158_vsumd60",
+      "qlib158_vsump60"
+    ],
+    [
+      "alpha101_099",
+      "gtja191_123"
+    ],
+    [
+      "alpha101_037",
+      "gtja191_184"
+    ]
+  ],
+  "candidate_clusters": [
+    [
+      "alpha101_003",
+      "gtja191_105"
+    ],
+    [
+      "alpha101_006",
+      "gtja191_139"
+    ],
+    [
+      "alpha101_008",
+      "gtja191_037"
+    ],
+    [
+      "alpha101_013",
+      "gtja191_099"
+    ],
+    [
+      "alpha101_015",
+      "gtja191_032"
+    ],
+    [
+      "alpha101_016",
+      "gtja191_083"
+    ],
+    [
+      "alpha101_017",
+      "gtja191_142"
+    ],
+    [
+      "alpha101_020",
+      "gtja191_107"
+    ],
+    [
+      "alpha101_021",
+      "gtja191_004"
+    ],
+    [
+      "alpha101_022",
+      "gtja191_104"
+    ],
+    [
+      "alpha101_023",
+      "gtja191_038"
+    ],
+    [
+      "alpha101_026",
+      "gtja191_005"
+    ],
+    [
+      "alpha101_028",
+      "gtja191_191"
+    ],
+    [
+      "alpha101_037",
+      "gtja191_184"
+    ],
+    [
+      "alpha101_040",
+      "gtja191_042"
+    ],
+    [
+      "alpha101_042",
+      "gtja191_120"
+    ],
+    [
+      "alpha101_043",
+      "gtja191_085"
+    ],
+    [
+      "alpha101_044",
+      "gtja191_062"
+    ],
+    [
+      "alpha101_045",
+      "gtja191_113"
+    ],
+    [
+      "alpha101_046",
+      "gtja191_086"
+    ],
+    [
+      "alpha101_083",
+      "gtja191_114"
+    ],
+    [
+      "alpha101_099",
+      "gtja191_123"
+    ],
+    [
+      "gtja191_018",
+      "qlib158_roc5"
+    ],
+    [
+      "gtja191_050",
+      "gtja191_051"
+    ],
+    [
+      "gtja191_058",
+      "qlib158_cntp20"
+    ],
+    [
+      "gtja191_088",
+      "qlib158_roc20"
+    ],
+    [
+      "qlib158_sumd10",
+      "qlib158_sump10"
+    ],
+    [
+      "qlib158_sumd30",
+      "qlib158_sump30"
+    ],
+    [
+      "qlib158_sumd60",
+      "qlib158_sump60"
+    ],
+    [
+      "qlib158_vsumd10",
+      "qlib158_vsump10"
+    ],
+    [
+      "qlib158_vsumd20",
+      "qlib158_vsump20"
+    ],
+    [
+      "qlib158_vsumd30",
+      "qlib158_vsump30"
+    ],
+    [
+      "qlib158_vsumd5",
+      "qlib158_vsump5"
+    ],
+    [
+      "qlib158_vsumd60",
+      "qlib158_vsump60"
+    ]
+  ],
+  "context": {
+    "window_start": "2024-01-01",
+    "window_end": "2024-06-30",
+    "eval_dates": [
+      "2024-01-02",
+      "2024-02-01",
+      "2024-03-01",
+      "2024-04-01",
+      "2024-05-06",
+      "2024-06-03"
+    ],
+    "universe": 5111,
+    "rows_fetched": 1748308
+  },
+  "confirmed": [
+    {
+      "members": [
+        "alpha101_003",
+        "gtja191_105"
+      ],
+      "canonical": "alpha101_003",
+      "pair_results": [
+        {
+          "a": "alpha101_003",
+          "b": "gtja191_105",
+          "n": 29882,
+          "corr": 0.9999999999999999,
+          "abs_corr_diff_from_1": 1.1102230246251565e-16,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_003",
+          "formula": "-1 * correlation(rank(open), rank(volume), 10)",
+          "compute_source_sha1": "fec24ec52412"
+        },
+        {
+          "factor_id": "gtja191_105",
+          "formula": "-1*corr(rank(open),rank(volume),10)",
+          "compute_source_sha1": "ea7b8be5f0cc"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_006",
+        "gtja191_139"
+      ],
+      "canonical": "alpha101_006",
+      "pair_results": [
+        {
+          "a": "alpha101_006",
+          "b": "gtja191_139",
+          "n": 29882,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_006",
+          "formula": "-1 * correlation(open, volume, 10)",
+          "compute_source_sha1": "cdf3b46f63f4"
+        },
+        {
+          "factor_id": "gtja191_139",
+          "formula": "-1*corr(open,volume,10)",
+          "compute_source_sha1": "83d037be70fa"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_008",
+        "gtja191_037"
+      ],
+      "canonical": "alpha101_008",
+      "pair_results": [
+        {
+          "a": "alpha101_008",
+          "b": "gtja191_037",
+          "n": 29867,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_008",
+          "formula": "-1 * rank((sum(open,5)*sum(returns,5)) - delay(sum(open,5)*sum(returns,5),10))",
+          "compute_source_sha1": "925c3c70ccb5"
+        },
+        {
+          "factor_id": "gtja191_037",
+          "formula": "(-1*RANK(((SUM(OPEN,5)*SUM(RET,5))-DELAY((SUM(OPEN,5)*SUM(RET,5)),10))))",
+          "compute_source_sha1": "aed964e92f79"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_013",
+        "gtja191_099"
+      ],
+      "canonical": "alpha101_013",
+      "pair_results": [
+        {
+          "a": "alpha101_013",
+          "b": "gtja191_099",
+          "n": 29903,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_013",
+          "formula": "-1 * rank(covariance(rank(close), rank(volume), 5))",
+          "compute_source_sha1": "6960e9593661"
+        },
+        {
+          "factor_id": "gtja191_099",
+          "formula": "(-1*RANK(COVIANCE(RANK(CLOSE),RANK(VOLUME),5)))",
+          "compute_source_sha1": "6736cc5a5693"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_015",
+        "gtja191_032"
+      ],
+      "canonical": "alpha101_015",
+      "pair_results": [
+        {
+          "a": "alpha101_015",
+          "b": "gtja191_032",
+          "n": 29864,
+          "corr": 0.9999999999999998,
+          "abs_corr_diff_from_1": 2.220446049250313e-16,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_015",
+          "formula": "-1 * sum(rank(correlation(rank(high), rank(volume), 3)), 3)",
+          "compute_source_sha1": "77b2dc26d916"
+        },
+        {
+          "factor_id": "gtja191_032",
+          "formula": "(-1 * SUM(RANK(CORR(RANK(HIGH), RANK(VOLUME), 3)), 3))",
+          "compute_source_sha1": "68c81668c663"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_016",
+        "gtja191_083"
+      ],
+      "canonical": "alpha101_016",
+      "pair_results": [
+        {
+          "a": "alpha101_016",
+          "b": "gtja191_083",
+          "n": 29903,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_016",
+          "formula": "-1 * rank(covariance(rank(high), rank(volume), 5))",
+          "compute_source_sha1": "b878c905a612"
+        },
+        {
+          "factor_id": "gtja191_083",
+          "formula": "(-1*RANK(COVIANCE(RANK(HIGH),RANK(VOLUME),5)))",
+          "compute_source_sha1": "091c26181aec"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_017",
+        "gtja191_142"
+      ],
+      "canonical": "alpha101_017",
+      "pair_results": [
+        {
+          "a": "alpha101_017",
+          "b": "gtja191_142",
+          "n": 29782,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_017",
+          "formula": "((-1*rank(ts_rank(close,10)))*rank(delta(delta(close,1),1)))*rank(ts_rank(volume/adv20,5))",
+          "compute_source_sha1": "a1efc5e21221"
+        },
+        {
+          "factor_id": "gtja191_142",
+          "formula": "see body",
+          "compute_source_sha1": "7f336c6b3be3"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_020",
+        "gtja191_107"
+      ],
+      "canonical": "alpha101_020",
+      "pair_results": [
+        {
+          "a": "alpha101_020",
+          "b": "gtja191_107",
+          "n": 29938,
+          "corr": 0.9999999999999999,
+          "abs_corr_diff_from_1": 1.1102230246251565e-16,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_020",
+          "formula": "(((-1*rank(open-delay(high,1)))*rank(open-delay(close,1)))*rank(open-delay(low,1)))",
+          "compute_source_sha1": "ca08af76d40c"
+        },
+        {
+          "factor_id": "gtja191_107",
+          "formula": "-1*rank(open-delay(high,1))*rank(open-delay(close,1))*rank(open-delay(low,1))",
+          "compute_source_sha1": "fbfdd1965e4a"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_021",
+        "gtja191_004"
+      ],
+      "canonical": "alpha101_021",
+      "pair_results": [
+        {
+          "a": "alpha101_021",
+          "b": "gtja191_004",
+          "n": 29977,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_021",
+          "formula": "complex piecewise; see paper",
+          "compute_source_sha1": "461f9802189c"
+        },
+        {
+          "factor_id": "gtja191_004",
+          "formula": "((((SUM(CLOSE,8)/8)+STD(CLOSE,8))<(SUM(CLOSE,2)/2))?(-1):((SUM(CLOSE,2)/2<(SUM(CLOSE,8)/8-STD(CLOSE,8)))?1:((1<(VOLUME/MEAN(VOLUME,20)))?1:(-1))))",
+          "compute_source_sha1": "7e423037997d"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_022",
+        "gtja191_104"
+      ],
+      "canonical": "alpha101_022",
+      "pair_results": [
+        {
+          "a": "alpha101_022",
+          "b": "gtja191_104",
+          "n": 29847,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_022",
+          "formula": "-1 * (delta(correlation(high,volume,5),5) * rank(stddev(close,20)))",
+          "compute_source_sha1": "c8a5fb55e9e2"
+        },
+        {
+          "factor_id": "gtja191_104",
+          "formula": "-1*delta(corr(high,volume,5),5)*rank(std(close,20))",
+          "compute_source_sha1": "5675ef1f7b0b"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_023",
+        "gtja191_038"
+      ],
+      "canonical": "alpha101_023",
+      "pair_results": [
+        {
+          "a": "alpha101_023",
+          "b": "gtja191_038",
+          "n": 29977,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_023",
+          "formula": "((sum(high,20)/20) < high) ? (-1*delta(high,2)) : 0",
+          "compute_source_sha1": "8ca9c7633290"
+        },
+        {
+          "factor_id": "gtja191_038",
+          "formula": "(((SUM(HIGH,20)/20)<HIGH)?(-1*DELTA(HIGH,2)):0)",
+          "compute_source_sha1": "5990deec13f9"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_026",
+        "gtja191_005"
+      ],
+      "canonical": "alpha101_026",
+      "pair_results": [
+        {
+          "a": "alpha101_026",
+          "b": "gtja191_005",
+          "n": 26345,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_026",
+          "formula": "-1 * ts_max(correlation(ts_rank(volume,5),ts_rank(high,5),5),3)",
+          "compute_source_sha1": "d6f3b17ae72c"
+        },
+        {
+          "factor_id": "gtja191_005",
+          "formula": "(-1 * TSMAX(CORR(TSRANK(VOLUME,5), TSRANK(HIGH,5), 5), 3))",
+          "compute_source_sha1": "09e299849559"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_037",
+        "gtja191_184"
+      ],
+      "canonical": "alpha101_037",
+      "pair_results": [
+        {
+          "a": "alpha101_037",
+          "b": "gtja191_184",
+          "n": 27985,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_037",
+          "formula": "rank(correlation(delay(open-close,1),close,200)) + rank(open-close)",
+          "compute_source_sha1": "ffe9feac0576"
+        },
+        {
+          "factor_id": "gtja191_184",
+          "formula": "see body",
+          "compute_source_sha1": "d6becbe1ae85"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_040",
+        "gtja191_042"
+      ],
+      "canonical": "alpha101_040",
+      "pair_results": [
+        {
+          "a": "alpha101_040",
+          "b": "gtja191_042",
+          "n": 29882,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_040",
+          "formula": "(-1*rank(stddev(high,10))) * correlation(high,volume,10)",
+          "compute_source_sha1": "0b9a0144b029"
+        },
+        {
+          "factor_id": "gtja191_042",
+          "formula": "((-1*RANK(STD(HIGH,10)))*CORR(HIGH,VOLUME,10))",
+          "compute_source_sha1": "da4436d10b95"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_042",
+        "gtja191_120"
+      ],
+      "canonical": "alpha101_042",
+      "pair_results": [
+        {
+          "a": "alpha101_042",
+          "b": "gtja191_120",
+          "n": 29977,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_042",
+          "formula": "rank(vwap-close) / rank(vwap+close)",
+          "compute_source_sha1": "b55de0af212f"
+        },
+        {
+          "factor_id": "gtja191_120",
+          "formula": "rank(vwap-close)/rank(vwap+close)",
+          "compute_source_sha1": "86ec8021f6ab"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_043",
+        "gtja191_085"
+      ],
+      "canonical": "alpha101_043",
+      "pair_results": [
+        {
+          "a": "alpha101_043",
+          "b": "gtja191_085",
+          "n": 29730,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_043",
+          "formula": "ts_rank(volume/adv20,20) * ts_rank(-1*delta(close,7),8)",
+          "compute_source_sha1": "cf8f918a9d2a"
+        },
+        {
+          "factor_id": "gtja191_085",
+          "formula": "(TSRANK((VOLUME/MEAN(VOLUME,20)),20)*TSRANK((-1*DELTA(CLOSE,7)),8))",
+          "compute_source_sha1": "e8810cf48619"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_044",
+        "gtja191_062"
+      ],
+      "canonical": "alpha101_044",
+      "pair_results": [
+        {
+          "a": "alpha101_044",
+          "b": "gtja191_062",
+          "n": 29903,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_044",
+          "formula": "-1 * correlation(high, rank(volume), 5)",
+          "compute_source_sha1": "35e663fd2627"
+        },
+        {
+          "factor_id": "gtja191_062",
+          "formula": "((-1*CORR(HIGH,RANK(VOLUME),5)))",
+          "compute_source_sha1": "fa213c21e8c4"
+        }
+      ],
+      "screen_source": "strict_all_window"
+    },
+    {
+      "members": [
+        "alpha101_045",
+        "gtja191_113"
+      ],
+      "canonical": "alpha101_045",
+      "pair_results": [
+        {
+          "a": "alpha101_045",
+          "b": "gtja191_113",
+          "n": 29062,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_045",
+          "formula": "-1 * (rank(sum(delay(close,5),20)/20)*correlation(close,volume,2)*rank(correlation(sum(close,5),sum(close,20),2)))",
+          "compute_source_sha1": "a653c0ac9d12"
+        },
+        {
+          "factor_id": "gtja191_113",
+          "formula": "-1*(rank(mean(delay(c,5),20))*corr(c,v,2))*rank(corr(sum(c,5),sum(c,20),2))",
+          "compute_source_sha1": "a664d07e73b4"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_046",
+        "gtja191_086"
+      ],
+      "canonical": "alpha101_046",
+      "pair_results": [
+        {
+          "a": "alpha101_046",
+          "b": "gtja191_086",
+          "n": 29962,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_046",
+          "formula": "complex piecewise; see paper",
+          "compute_source_sha1": "8ecf135f33dd"
+        },
+        {
+          "factor_id": "gtja191_086",
+          "formula": "((0.25 < (((DELAY(CLOSE,20)-DELAY(CLOSE,10))/10) - ((DELAY(CLOSE,10)-CLOSE)/10))) ? -1 : (((((DELAY(CLOSE,20)-DELAY(CLOSE,10))/10) - ((DELAY(CLOSE,10)-CLOSE)/10)) < 0) ? 1 : (-1*(CLOSE-DELAY(CLOSE,1)))))",
+          "compute_source_sha1": "74082204344d"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_083",
+        "gtja191_114"
+      ],
+      "canonical": "alpha101_083",
+      "pair_results": [
+        {
+          "a": "alpha101_083",
+          "b": "gtja191_114",
+          "n": 29829,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_083",
+          "formula": "(rank(delay((high-low)/(sum(close,5)/5), 2)) * rank(rank(volume))) / (((high-low)/(sum(close,5)/5)) / (vwap-close))",
+          "compute_source_sha1": "29af35882acc"
+        },
+        {
+          "factor_id": "gtja191_114",
+          "formula": "see body",
+          "compute_source_sha1": "9b5ee0c79a99"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "alpha101_099",
+        "gtja191_123"
+      ],
+      "canonical": "alpha101_099",
+      "pair_results": [
+        {
+          "a": "alpha101_099",
+          "b": "gtja191_123",
+          "n": 29977,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_099",
+          "formula": "(rank(correlation(sum((high+low)/2, 20), sum(adv60, 20), 9)) < rank(correlation(low, volume, 6))) * -1",
+          "compute_source_sha1": "9ae59bc4b149"
+        },
+        {
+          "factor_id": "gtja191_123",
+          "formula": "see body",
+          "compute_source_sha1": "38a066163bcf"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "gtja191_018",
+        "qlib158_roc5"
+      ],
+      "canonical": "gtja191_018",
+      "pair_results": [
+        {
+          "a": "gtja191_018",
+          "b": "qlib158_roc5",
+          "n": 29963,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 1.0,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "gtja191_018",
+          "formula": "CLOSE/DELAY(CLOSE,5)",
+          "compute_source_sha1": "72dca8c095e9"
+        },
+        {
+          "factor_id": "qlib158_roc5",
+          "formula": "\\\\mathrm{close}_t / \\\\mathrm{close}_{{t-5}} - 1",
+          "compute_source_sha1": "accc01b8fef2"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "gtja191_050",
+        "gtja191_051"
+      ],
+      "canonical": "gtja191_050",
+      "pair_results": [
+        {
+          "a": "gtja191_050",
+          "b": "gtja191_051",
+          "n": 29977,
+          "corr": 0.999999999999999,
+          "abs_corr_diff_from_1": 9.992007221626409e-16,
+          "sign": 1,
+          "max_abs_after_sign": 0.9999999999999868,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "gtja191_050",
+          "formula": "SUM(up_move,12)/(SUM(up_move,12)+SUM(dn_move,12)) - SUM(dn_move,12)/(SUM(up_move,12)+SUM(dn_move,12))",
+          "compute_source_sha1": "5b81f96d889e"
+        },
+        {
+          "factor_id": "gtja191_051",
+          "formula": "SUM(up_move,12)/(SUM(up_move,12)+SUM(dn_move,12))",
+          "compute_source_sha1": "bf30637c81e4"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "gtja191_058",
+        "qlib158_cntp20"
+      ],
+      "canonical": "gtja191_058",
+      "pair_results": [
+        {
+          "a": "gtja191_058",
+          "b": "qlib158_cntp20",
+          "n": 29977,
+          "corr": 0.9999999999999964,
+          "abs_corr_diff_from_1": 3.552713678800501e-15,
+          "sign": 1,
+          "max_abs_after_sign": 89.1,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "gtja191_058",
+          "formula": "COUNT(CLOSE>DELAY(CLOSE,1),20)/20*100",
+          "compute_source_sha1": "4478c7ed92dc"
+        },
+        {
+          "factor_id": "qlib158_cntp20",
+          "formula": "\\\\mathrm{rolling\\\\_mean}(\\\\mathrm{1}[\\\\mathrm{close}>\\\\mathrm{close}_{{-1}}], 20)",
+          "compute_source_sha1": "e8ab01ed3fd5"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "gtja191_088",
+        "qlib158_roc20"
+      ],
+      "canonical": "gtja191_088",
+      "pair_results": [
+        {
+          "a": "gtja191_088",
+          "b": "qlib158_roc20",
+          "n": 29960,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 206.38436482083083,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "gtja191_088",
+          "formula": "(CLOSE-DELAY(CLOSE,20))/DELAY(CLOSE,20)*100",
+          "compute_source_sha1": "48febe79f711"
+        },
+        {
+          "factor_id": "qlib158_roc20",
+          "formula": "\\\\mathrm{close}_t / \\\\mathrm{close}_{{t-20}} - 1",
+          "compute_source_sha1": "9eb1489cd127"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "qlib158_sumd10",
+        "qlib158_sump10"
+      ],
+      "canonical": "qlib158_sumd10",
+      "pair_results": [
+        {
+          "a": "qlib158_sumd10",
+          "b": "qlib158_sump10",
+          "n": 29877,
+          "corr": 0.9999999999999996,
+          "abs_corr_diff_from_1": 4.440892098500626e-16,
+          "sign": 1,
+          "max_abs_after_sign": 0.9999999999999893,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "qlib158_sumd10",
+          "formula": "\\\\mathrm{SUMP}_w - \\\\mathrm{SUMN}_w",
+          "compute_source_sha1": "2525570f0412"
+        },
+        {
+          "factor_id": "qlib158_sump10",
+          "formula": "\\\\sum \\\\max(\\\\Delta\\\\mathrm{close}, 0) / \\\\sum |\\\\Delta\\\\mathrm{close}|",
+          "compute_source_sha1": "8168b0b2097c"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "qlib158_sumd30",
+        "qlib158_sump30"
+      ],
+      "canonical": "qlib158_sumd30",
+      "pair_results": [
+        {
+          "a": "qlib158_sumd30",
+          "b": "qlib158_sump30",
+          "n": 29751,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.9145943230343903,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "qlib158_sumd30",
+          "formula": "\\\\mathrm{SUMP}_w - \\\\mathrm{SUMN}_w",
+          "compute_source_sha1": "a60148d393c5"
+        },
+        {
+          "factor_id": "qlib158_sump30",
+          "formula": "\\\\sum \\\\max(\\\\Delta\\\\mathrm{close}, 0) / \\\\sum |\\\\Delta\\\\mathrm{close}|",
+          "compute_source_sha1": "f65402dd554d"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "qlib158_sumd60",
+        "qlib158_sump60"
+      ],
+      "canonical": "qlib158_sumd60",
+      "pair_results": [
+        {
+          "a": "qlib158_sumd60",
+          "b": "qlib158_sump60",
+          "n": 29566,
+          "corr": 0.9999999999999998,
+          "abs_corr_diff_from_1": 2.220446049250313e-16,
+          "sign": 1,
+          "max_abs_after_sign": 0.8159203980097501,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "qlib158_sumd60",
+          "formula": "\\\\mathrm{SUMP}_w - \\\\mathrm{SUMN}_w",
+          "compute_source_sha1": "16a387980161"
+        },
+        {
+          "factor_id": "qlib158_sump60",
+          "formula": "\\\\sum \\\\max(\\\\Delta\\\\mathrm{close}, 0) / \\\\sum |\\\\Delta\\\\mathrm{close}|",
+          "compute_source_sha1": "f88789fee858"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "qlib158_vsumd10",
+        "qlib158_vsump10"
+      ],
+      "canonical": "qlib158_vsumd10",
+      "pair_results": [
+        {
+          "a": "qlib158_vsumd10",
+          "b": "qlib158_vsump10",
+          "n": 29877,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.9999999999999998,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "qlib158_vsumd10",
+          "formula": "\\\\mathrm{VSUMP}_w - \\\\mathrm{VSUMN}_w",
+          "compute_source_sha1": "01e014d1a4ed"
+        },
+        {
+          "factor_id": "qlib158_vsump10",
+          "formula": "\\\\sum \\\\max(\\\\Delta v, 0) / \\\\sum |\\\\Delta v|",
+          "compute_source_sha1": "c86449559926"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "qlib158_vsumd20",
+        "qlib158_vsump20"
+      ],
+      "canonical": "qlib158_vsumd20",
+      "pair_results": [
+        {
+          "a": "qlib158_vsumd20",
+          "b": "qlib158_vsump20",
+          "n": 29844,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.9329359850382536,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "qlib158_vsumd20",
+          "formula": "\\\\mathrm{VSUMP}_w - \\\\mathrm{VSUMN}_w",
+          "compute_source_sha1": "6d8e4ab712a5"
+        },
+        {
+          "factor_id": "qlib158_vsump20",
+          "formula": "\\\\sum \\\\max(\\\\Delta v, 0) / \\\\sum |\\\\Delta v|",
+          "compute_source_sha1": "c8188afa3d5e"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "qlib158_vsumd30",
+        "qlib158_vsump30"
+      ],
+      "canonical": "qlib158_vsumd30",
+      "pair_results": [
+        {
+          "a": "qlib158_vsumd30",
+          "b": "qlib158_vsump30",
+          "n": 29751,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.8645711643577312,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "qlib158_vsumd30",
+          "formula": "\\\\mathrm{VSUMP}_w - \\\\mathrm{VSUMN}_w",
+          "compute_source_sha1": "0f9d3d418b97"
+        },
+        {
+          "factor_id": "qlib158_vsump30",
+          "formula": "\\\\sum \\\\max(\\\\Delta v, 0) / \\\\sum |\\\\Delta v|",
+          "compute_source_sha1": "e92391f4dc99"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "qlib158_vsumd5",
+        "qlib158_vsump5"
+      ],
+      "canonical": "qlib158_vsumd5",
+      "pair_results": [
+        {
+          "a": "qlib158_vsumd5",
+          "b": "qlib158_vsump5",
+          "n": 29895,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 1.0000000000000024,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "qlib158_vsumd5",
+          "formula": "\\\\mathrm{VSUMP}_w - \\\\mathrm{VSUMN}_w",
+          "compute_source_sha1": "ab3e21f5f962"
+        },
+        {
+          "factor_id": "qlib158_vsump5",
+          "formula": "\\\\sum \\\\max(\\\\Delta v, 0) / \\\\sum |\\\\Delta v|",
+          "compute_source_sha1": "edd6921d4cb7"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    },
+    {
+      "members": [
+        "qlib158_vsumd60",
+        "qlib158_vsump60"
+      ],
+      "canonical": "qlib158_vsumd60",
+      "pair_results": [
+        {
+          "a": "qlib158_vsumd60",
+          "b": "qlib158_vsump60",
+          "n": 29566,
+          "corr": 1.0,
+          "abs_corr_diff_from_1": 0.0,
+          "sign": 1,
+          "max_abs_after_sign": 0.7532253190842138,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "qlib158_vsumd60",
+          "formula": "\\\\mathrm{VSUMP}_w - \\\\mathrm{VSUMN}_w",
+          "compute_source_sha1": "43be8121c642"
+        },
+        {
+          "factor_id": "qlib158_vsump60",
+          "formula": "\\\\sum \\\\max(\\\\Delta v, 0) / \\\\sum |\\\\Delta v|",
+          "compute_source_sha1": "6c77ba9cb40e"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    }
+  ],
+  "rejected": [
+    {
+      "members": [
+        "alpha101_028",
+        "gtja191_191"
+      ],
+      "canonical": "alpha101_028",
+      "pair_results": [
+        {
+          "a": "alpha101_028",
+          "b": "gtja191_191",
+          "n": 29782,
+          "corr": 0.9972716674778167,
+          "abs_corr_diff_from_1": 0.0027283325221832966,
+          "sign": 1,
+          "max_abs_after_sign": 535.77121313298,
+          "dates": [
+            "2024-01-02",
+            "2024-02-01",
+            "2024-03-01",
+            "2024-04-01",
+            "2024-05-06",
+            "2024-06-03"
+          ]
+        }
+      ],
+      "formula_evidence": [
+        {
+          "factor_id": "alpha101_028",
+          "formula": "scale((correlation(adv20,low,5) + (high+low)/2) - close)",
+          "compute_source_sha1": "d690c3903747"
+        },
+        {
+          "factor_id": "gtja191_191",
+          "formula": "see body",
+          "compute_source_sha1": "3d760681dae5"
+        }
+      ],
+      "screen_source": "oos_or_known"
+    }
+  ]
+}
