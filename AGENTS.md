@@ -12,6 +12,8 @@ A 股智能投研终端，一个仓库两部分：
 
 ## 改完怎么检查
 
+- 跑 `scripts/check.sh`，它按改到的部分执行下面两条（前端只在本地装的依赖和 `package-lock.json` 对不上时才 `npm ci`）；推送时全局 pre-push 钩子也会自动跑，没过推不上去。`CHECK_ALL=1` 全跑。（10-21 用户定）
+- 提交前用 `cross-review` 让另一个 AI 审一遍（规则在全局 `~/.claude/CLAUDE.md`）。
 - 后端：`cd backend && uv run pytest -m unit -q`。本地要数据库、Redis、MinIO 时用 `backend/compose.dev.yml`（密码是开发默认值）。
 - 前端：`cd frontend && npm ci && npm run gate`（类型检查、lint、依赖策略、单元测试、构建）；改了界面再跑 `npm run gate:visual`。
 
