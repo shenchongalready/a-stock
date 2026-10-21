@@ -8,7 +8,7 @@ cd "$(git rev-parse --show-toplevel)"
 base=${CHECK_BASE:-$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)}
 # --no-renames：改名时新旧路径都列出来；quotePath=false：中文路径不转义，否则匹配不上目录
 if ! files=$(git -c core.quotePath=false diff --name-only --no-renames "$base"); then
-    echo "算不出改动范围（基准 $base），改为全部检查。" >&2
+    echo "算不出改动范围（基准 ${base}），改为全部检查。" >&2
     CHECK_ALL=1
 fi
 files+=$'\n'$(git -c core.quotePath=false ls-files --others --exclude-standard)
